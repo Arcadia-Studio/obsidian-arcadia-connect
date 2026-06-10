@@ -100,14 +100,14 @@ export class ProfileCard {
 
 	scheduleHide(): void {
 		this.cancelHide();
-		this.hideTimeout = activeWindow.setTimeout(() => {
+		this.hideTimeout = window.setTimeout(() => {
 			this.hide();
 		}, 300);
 	}
 
 	private cancelHide(): void {
 		if (this.hideTimeout) {
-			activeWindow.clearTimeout(this.hideTimeout);
+			window.clearTimeout(this.hideTimeout);
 			this.hideTimeout = null;
 		}
 	}

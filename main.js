@@ -822,13 +822,13 @@ var ProfileCard = class {
   }
   scheduleHide() {
     this.cancelHide();
-    this.hideTimeout = activeWindow.setTimeout(() => {
+    this.hideTimeout = window.setTimeout(() => {
       this.hide();
     }, 300);
   }
   cancelHide() {
     if (this.hideTimeout) {
-      activeWindow.clearTimeout(this.hideTimeout);
+      window.clearTimeout(this.hideTimeout);
       this.hideTimeout = null;
     }
   }
@@ -2269,7 +2269,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
     this.registerEvent(
       this.app.vault.on("create", (file) => {
         if (file instanceof import_obsidian14.TFile && this.personManager.isInPeopleFolder(file)) {
-          activeWindow.setTimeout(() => {
+          window.setTimeout(() => {
             this.personManager.updatePerson(file);
             this.refreshPeopleView();
           }, 500);
@@ -2279,7 +2279,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
     this.registerEvent(
       this.app.vault.on("rename", (file) => {
         if (file instanceof import_obsidian14.TFile) {
-          activeWindow.setTimeout(() => {
+          window.setTimeout(() => {
             this.personManager.scanPeopleFolder();
             this.mentionScanner.buildIndex();
             this.refreshPeopleView();
