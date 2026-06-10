@@ -1,8 +1,26 @@
-import { requestUrl, Notice, Modal, App } from 'obsidian';
+import { requestUrl, RequestUrlResponse, Notice, Modal, App } from 'obsidian';
 import { PersonNote, ArcadiaConnectSettings } from './types';
 import { PersonManager } from './person-manager';
+import { localDateString } from './date-utils';
 
 const MAX_INTERACTION_LINES = 20;
+
+function apiErrorMessage(provider: string, response: RequestUrlResponse): string {
+	let detail = '';
+	try {
+		const body = response.json;
+		detail = body?.error?.message ?? '';
+	} catch {
+		// Body was not JSON; leave detail empty
+	}
+	if (response.status === 401 || response.status === 403) {
+		return `${provider} rejected the API key. Check the key in the plugin settings.`;
+	}
+	if (response.status === 429) {
+		return `${provider} rate limit reached. Wait a moment and try again.`;
+	}
+	return `${provider} request failed (${response.status})${detail ? ': ' + detail : ''}`;
+}
 
 interface AISuggestion {
 	action: string;
@@ -21,23 +39,29 @@ function extractInteractionHistory(content: string): string {
 }
 
 async function callAnthropic(apiKey: string, prompt: string): Promise<string> {
-	const response = await requestUrl({
-		url: 'https://api.anthropic.com/v1/messages',
-		method: 'POST',
-		headers: {
-			'x-api-key': apiKey,
-			'anthropic-version': '2023-06-01',
-			'content-type': 'application/json',
-		},
-		body: JSON.stringify({
-			model: 'claude-haiku-4-5-20251001',
-			max_tokens: 512,
-			messages: [{ role: 'user', content: prompt }],
-		}),
-	});
+	let response: RequestUrlResponse;
+	try {
+		response = await requestUrl({
+			url: 'https://api.anthropic.com/v1/messages',
+			method: 'POST',
+			headers: {
+				'x-api-key': apiKey,
+				'anthropic-version': '2023-06-01',
+				'content-type': 'application/json',
+			},
+			body: JSON.stringify({
+				model: 'claude-haiku-4-5-20251001',
+				max_tokens: 512,
+				messages: [{ role: 'user', content: prompt }],
+			}),
+			throw: false,
+		});
+	} catch {
+		throw new Error('Could not reach the Anthropic API. Check your internet connection and try again.');
+	}
 
 	if (response.status !== 200) {
-		throw new Error(`Anthropic API error ${response.status}: ${response.text}`);
+		throw new Error(apiErrorMessage('Anthropic', response));
 	}
 
 	const data = response.json;
@@ -45,22 +69,28 @@ async function callAnthropic(apiKey: string, prompt: string): Promise<string> {
 }
 
 async function callOpenAI(apiKey: string, model: string, prompt: string): Promise<string> {
-	const response = await requestUrl({
-		url: 'https://api.openai.com/v1/chat/completions',
-		method: 'POST',
-		headers: {
-			'Authorization': `Bearer ${apiKey}`,
-			'content-type': 'application/json',
-		},
-		body: JSON.stringify({
-			model,
-			max_tokens: 512,
-			messages: [{ role: 'user', content: prompt }],
-		}),
-	});
+	let response: RequestUrlResponse;
+	try {
+		response = await requestUrl({
+			url: 'https://api.openai.com/v1/chat/completions',
+			method: 'POST',
+			headers: {
+				'Authorization': `Bearer ${apiKey}`,
+				'content-type': 'application/json',
+			},
+			body: JSON.stringify({
+				model,
+				max_tokens: 512,
+				messages: [{ role: 'user', content: prompt }],
+			}),
+			throw: false,
+		});
+	} catch {
+		throw new Error('Could not reach the OpenAI API. Check your internet connection and try again.');
+	}
 
 	if (response.status !== 200) {
-		throw new Error(`OpenAI API error ${response.status}: ${response.text}`);
+		throw new Error(apiErrorMessage('OpenAI', response));
 	}
 
 	const data = response.json;
@@ -142,6 +172,7 @@ export class AISuggestionModal extends Modal {
 	private person: PersonNote;
 	private personManager: PersonManager;
 	private settings: ArcadiaConnectSettings;
+	private isClosed = false;
 
 	constructor(
 		app: App,
@@ -167,6 +198,9 @@ export class AISuggestionModal extends Modal {
 		try {
 			const content = await this.app.vault.read(this.person.file);
 			const suggestion = await getSuggestedFollowUp(this.person, content, this.settings);
+
+			// The user may have closed the modal while the request was in flight
+			if (this.isClosed) return;
 
 			loadingEl.remove();
 
@@ -199,12 +233,16 @@ export class AISuggestionModal extends Modal {
 			});
 			appendBtn.addEventListener('click', () => {
 				void (async () => {
-					const noteContent = await this.app.vault.read(this.person.file);
-					const today = new Date().toISOString().split('T')[0];
-					const entry = `\n---\n**AI suggestion** (${today})\n${suggestion.action}${suggestion.suggestedMessage ? '\n\n*Draft:* ' + suggestion.suggestedMessage : ''}\n`;
-					await this.app.vault.modify(this.person.file, noteContent + entry);
-					new Notice('Suggestion appended to note.');
-					this.close();
+					try {
+						const today = localDateString();
+						const entry = `\n---\n**AI suggestion** (${today})\n${suggestion.action}${suggestion.suggestedMessage ? '\n\n*Draft:* ' + suggestion.suggestedMessage : ''}\n`;
+						await this.app.vault.process(this.person.file, (noteContent) => noteContent + entry);
+						new Notice('Suggestion appended to note.');
+						this.close();
+					} catch (err) {
+						console.error('Arcadia Connect: could not append AI suggestion', err);
+						new Notice('Could not append the suggestion to the note.');
+					}
 				})();
 			});
 
@@ -212,6 +250,7 @@ export class AISuggestionModal extends Modal {
 			closeBtn.addEventListener('click', () => this.close());
 
 		} catch (err) {
+			if (this.isClosed) return;
 			loadingEl.remove();
 			const errEl = contentEl.createDiv({ cls: 'arcadia-ai-error' });
 			errEl.textContent = err instanceof Error ? err.message : 'Unknown error.';
@@ -221,6 +260,7 @@ export class AISuggestionModal extends Modal {
 	}
 
 	onClose(): void {
+		this.isClosed = true;
 		this.contentEl.empty();
 	}
 }

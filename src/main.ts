@@ -1,4 +1,4 @@
-import { Plugin, WorkspaceLeaf, TFile } from 'obsidian';
+import { Plugin, WorkspaceLeaf, TFile, Notice } from 'obsidian';
 import { ArcadiaConnectSettings, DEFAULT_SETTINGS, VIEW_TYPE_PEOPLE, VIEW_TYPE_TIMELINE, VIEW_TYPE_PIPELINE } from './types';
 import { ArcadiaConnectSettingTab } from './settings';
 import { PersonManager } from './person-manager';
@@ -12,6 +12,11 @@ import { createMentionExtension } from './mention-extension';
 import { InteractionLoggerModal } from './interaction-logger';
 import { FollowUpEngine } from './followup-engine';
 import { AISuggestionModal } from './ai-enrichment';
+import { PremiumModal } from './premium-modal';
+import { validateLicense, isPremiumActive, isCacheValid, graceExpiryDate, LicenseStatus } from './license';
+import { promptForPersonName } from './name-modal';
+
+const LICENSE_RECHECK_INTERVAL_MS = 60 * 60 * 1000; // hourly; refetch only when the cached status is stale
 
 export default class ArcadiaConnectPlugin extends Plugin {
 	settings: ArcadiaConnectSettings = DEFAULT_SETTINGS;
@@ -20,6 +25,7 @@ export default class ArcadiaConnectPlugin extends Plugin {
 	profileCard!: ProfileCard;
 	followUpEngine!: FollowUpEngine;
 	private mentionPostProcessor!: MentionPostProcessor;
+	private offlineNoticeShown = false;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -40,6 +46,8 @@ export default class ArcadiaConnectPlugin extends Plugin {
 		this.addSettingTab(new ArcadiaConnectSettingTab(this.app, this));
 
 		// Register views
+		const isPremium = (): boolean => isPremiumActive(this.settings);
+
 		this.registerView(VIEW_TYPE_PEOPLE, (leaf: WorkspaceLeaf) => {
 			return new PeopleView(
 				leaf,
@@ -50,11 +58,11 @@ export default class ArcadiaConnectPlugin extends Plugin {
 		});
 
 		this.registerView(VIEW_TYPE_TIMELINE, (leaf: WorkspaceLeaf) => {
-			return new TimelineView(leaf, this.personManager);
+			return new TimelineView(leaf, this.personManager, isPremium);
 		});
 
 		this.registerView(VIEW_TYPE_PIPELINE, (leaf: WorkspaceLeaf) => {
-			return new PipelineView(leaf, this.personManager);
+			return new PipelineView(leaf, this.personManager, isPremium);
 		});
 
 		// Register CM6 editor extension for @-mention autocomplete
@@ -69,8 +77,14 @@ export default class ArcadiaConnectPlugin extends Plugin {
 
 		// Ribbon icons
 		this.addRibbonIcon('users', 'People panel', () => { void this.activatePeopleView(); });
-		this.addRibbonIcon('history', 'Interaction timeline', () => { void this.activateView(VIEW_TYPE_TIMELINE); });
-		this.addRibbonIcon('kanban-square', 'Deal pipeline', () => { void this.activateView(VIEW_TYPE_PIPELINE); });
+		this.addRibbonIcon('history', 'Interaction timeline', () => {
+			if (!this.requirePremium('Interaction timeline')) return;
+			void this.activateView(VIEW_TYPE_TIMELINE);
+		});
+		this.addRibbonIcon('kanban-square', 'Deal pipeline', () => {
+			if (!this.requirePremium('Deal pipeline')) return;
+			void this.activateView(VIEW_TYPE_PIPELINE);
+		});
 
 		// Add commands
 		this.addCommand({
@@ -98,17 +112,23 @@ export default class ArcadiaConnectPlugin extends Plugin {
 			},
 		});
 
-		// CRM commands
+		// CRM commands (premium)
 		this.addCommand({
 			id: 'open-timeline',
 			name: 'Open interaction timeline',
-			callback: () => { void this.activateView(VIEW_TYPE_TIMELINE); },
+			callback: () => {
+				if (!this.requirePremium('Interaction timeline')) return;
+				void this.activateView(VIEW_TYPE_TIMELINE);
+			},
 		});
 
 		this.addCommand({
 			id: 'open-pipeline',
 			name: 'Open deal pipeline',
-			callback: () => { void this.activateView(VIEW_TYPE_PIPELINE); },
+			callback: () => {
+				if (!this.requirePremium('Deal pipeline')) return;
+				void this.activateView(VIEW_TYPE_PIPELINE);
+			},
 		});
 
 		this.addCommand({
@@ -123,7 +143,7 @@ export default class ArcadiaConnectPlugin extends Plugin {
 
 		this.addCommand({
 			id: 'ai-suggest-followup',
-			name: 'AI: suggest follow-up for active contact',
+			name: 'Suggest AI follow-up for active contact',
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
 				if (!file) return false;
@@ -131,6 +151,7 @@ export default class ArcadiaConnectPlugin extends Plugin {
 					.find(p => p.file.path === file.path);
 				if (!person) return false;
 				if (!checking) {
+					if (!this.requirePremium('AI follow-up suggestions')) return true;
 					new AISuggestionModal(this.app, person, this.personManager, this.settings).open();
 				}
 				return true;
@@ -140,9 +161,15 @@ export default class ArcadiaConnectPlugin extends Plugin {
 		// Initialize after layout is ready
 		this.app.workspace.onLayoutReady(() => {
 			this.personManager.initialize();
-			void this.mentionScanner.buildIndex();
+			this.mentionScanner.buildIndex();
 			this.followUpEngine.start();
+			void this.refreshLicenseIfStale();
 		});
+
+		// Periodically revalidate the license while Obsidian stays open
+		this.registerInterval(
+			window.setInterval(() => { void this.refreshLicenseIfStale(); }, LICENSE_RECHECK_INTERVAL_MS)
+		);
 
 		// Watch for file changes to keep index updated
 		this.registerEvent(
@@ -171,7 +198,7 @@ export default class ArcadiaConnectPlugin extends Plugin {
 			this.app.vault.on('create', (file) => {
 				if (file instanceof TFile && this.personManager.isInPeopleFolder(file)) {
 					// Wait for metadata cache to populate
-					setTimeout(() => {
+					window.setTimeout(() => {
 						this.personManager.updatePerson(file);
 						this.refreshPeopleView();
 					}, 500);
@@ -180,12 +207,12 @@ export default class ArcadiaConnectPlugin extends Plugin {
 		);
 
 		this.registerEvent(
-			this.app.vault.on('rename', (file, oldPath) => {
+			this.app.vault.on('rename', (file) => {
 				if (file instanceof TFile) {
 					// Re-scan after rename
-					setTimeout(() => {
+					window.setTimeout(() => {
 						this.personManager.scanPeopleFolder();
-						void this.mentionScanner.buildIndex();
+						this.mentionScanner.buildIndex();
 						this.refreshPeopleView();
 					}, 500);
 				}
@@ -211,8 +238,72 @@ export default class ArcadiaConnectPlugin extends Plugin {
 
 		// Re-scan with new settings
 		this.personManager.scanPeopleFolder();
-		void this.mentionScanner.buildIndex();
+		this.mentionScanner.buildIndex();
 		this.refreshPeopleView();
+	}
+
+	/**
+	 * Returns true when premium features are available. Otherwise shows
+	 * the upgrade modal for the named feature and returns false.
+	 */
+	requirePremium(featureName: string): boolean {
+		if (isPremiumActive(this.settings)) return true;
+		new PremiumModal(this.app, this, featureName).open();
+		return false;
+	}
+
+	/**
+	 * Revalidates the stored license key when the cached status is stale.
+	 * Network failure keeps the last successful validation and applies the
+	 * offline grace period; it never deactivates a previously valid license
+	 * outright.
+	 */
+	private async refreshLicenseIfStale(): Promise<void> {
+		const key = this.settings.licenseKey.trim();
+		if (!key) return;
+		const status = this.settings.licenseStatus;
+		if (status && isCacheValid(status)) return;
+		await this.refreshLicense();
+	}
+
+	async refreshLicense(): Promise<LicenseStatus | null> {
+		const key = this.settings.licenseKey.trim();
+		if (!key) {
+			if (this.settings.isPro || this.settings.licenseStatus) {
+				this.settings.isPro = false;
+				this.settings.licenseStatus = null;
+				await this.saveData(this.settings);
+			}
+			return null;
+		}
+
+		const previous = this.settings.licenseStatus;
+		const status = await validateLicense(key);
+
+		if (status.offline && previous) {
+			// Carry over details from the last successful validation so the
+			// grace period and settings display keep working offline
+			status.lastValidated = previous.lastValidated ?? (previous.valid ? previous.lastChecked : undefined);
+			status.customerEmail = previous.customerEmail;
+			status.expiresAt = previous.expiresAt;
+			status.instanceId = previous.instanceId;
+		}
+
+		this.settings.licenseStatus = status;
+		this.settings.isPro = status.valid;
+		await this.saveData(this.settings);
+
+		if (status.offline && !this.offlineNoticeShown) {
+			this.offlineNoticeShown = true;
+			const expiry = graceExpiryDate(status);
+			if (isPremiumActive(this.settings) && expiry) {
+				new Notice(`Arcadia Connect: license server unreachable. Premium features stay active until ${expiry.toLocaleDateString()}.`);
+			} else if (previous?.lastValidated) {
+				new Notice('Arcadia Connect: license server unreachable and the offline grace period has ended. Premium features are paused until the license can be revalidated.');
+			}
+		}
+
+		return status;
 	}
 
 	private async activatePeopleView(): Promise<void> {
@@ -243,78 +334,15 @@ export default class ArcadiaConnectPlugin extends Plugin {
 	}
 
 	private async createPersonNoteCommand(): Promise<void> {
-		const name = await this.promptForName();
+		const name = await promptForPersonName(this.app);
 		if (!name) return;
 
-		const file = await this.personManager.createPersonNote(name);
-		await this.app.workspace.openLinkText(file.path, '', false);
-	}
-
-	private promptForName(): Promise<string | null> {
-		return new Promise((resolve) => {
-			const modal = document.createElement('div');
-			modal.className = 'arcadia-connect-name-modal';
-
-			const overlay = document.createElement('div');
-			overlay.className = 'arcadia-connect-modal-overlay';
-
-			const content = document.createElement('div');
-			content.className = 'arcadia-connect-modal-content';
-
-			const label = document.createElement('label');
-			label.textContent = 'Person name:';
-			content.appendChild(label);
-
-			const input = document.createElement('input');
-			input.type = 'text';
-			input.className = 'arcadia-connect-modal-input';
-			input.placeholder = 'Full name';
-			content.appendChild(input);
-
-			const buttons = document.createElement('div');
-			buttons.className = 'arcadia-connect-modal-buttons';
-
-			const cancelBtn = document.createElement('button');
-			cancelBtn.textContent = 'Cancel';
-			cancelBtn.addEventListener('click', () => {
-				modal.remove();
-				resolve(null);
-			});
-			buttons.appendChild(cancelBtn);
-
-			const createBtn = document.createElement('button');
-			createBtn.textContent = 'Create';
-			createBtn.className = 'mod-cta';
-			createBtn.addEventListener('click', () => {
-				const value = input.value.trim();
-				modal.remove();
-				resolve(value || null);
-			});
-			buttons.appendChild(createBtn);
-
-			content.appendChild(buttons);
-			modal.appendChild(overlay);
-			modal.appendChild(content);
-			document.body.appendChild(modal);
-
-			overlay.addEventListener('click', () => {
-				modal.remove();
-				resolve(null);
-			});
-
-			input.addEventListener('keydown', (e) => {
-				if (e.key === 'Enter') {
-					const value = input.value.trim();
-					modal.remove();
-					resolve(value || null);
-				}
-				if (e.key === 'Escape') {
-					modal.remove();
-					resolve(null);
-				}
-			});
-
-			input.focus();
-		});
+		try {
+			const file = await this.personManager.createPersonNote(name);
+			await this.app.workspace.openLinkText(file.path, '', false);
+		} catch (err) {
+			console.error('Arcadia Connect: could not create person note', err);
+			new Notice('Could not create the person note. Check the people folder setting.');
+		}
 	}
 }

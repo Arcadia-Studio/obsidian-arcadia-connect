@@ -1,15 +1,18 @@
 import { ItemView, WorkspaceLeaf, Notice } from 'obsidian';
-import { VIEW_TYPE_PIPELINE, PersonNote, DealStage, DEAL_STAGE_LABELS, DEAL_STAGE_ORDER } from './types';
+import { VIEW_TYPE_PIPELINE, PersonNote, DealStage, DEAL_STAGE_LABELS, DEAL_STAGE_ORDER, PREMIUM_PURCHASE_URL } from './types';
 import { PersonManager } from './person-manager';
 import { InteractionLoggerModal } from './interaction-logger';
+import { localDateString } from './date-utils';
 
 export class PipelineView extends ItemView {
 	private personManager: PersonManager;
+	private isPremium: () => boolean;
 	private boardEl: HTMLElement | null = null;
 
-	constructor(leaf: WorkspaceLeaf, personManager: PersonManager) {
+	constructor(leaf: WorkspaceLeaf, personManager: PersonManager, isPremium: () => boolean) {
 		super(leaf);
 		this.personManager = personManager;
+		this.isPremium = isPremium;
 	}
 
 	getViewType(): string { return VIEW_TYPE_PIPELINE; }
@@ -40,8 +43,13 @@ export class PipelineView extends ItemView {
 		if (!this.boardEl) return;
 		this.boardEl.empty();
 
+		if (!this.isPremium()) {
+			this.renderLocked();
+			return;
+		}
+
 		const people = this.personManager.getAllPeople();
-		const today = new Date().toISOString().split('T')[0];
+		const today = localDateString();
 
 		// Group contacts by stage
 		const byStage = new Map<DealStage, PersonNote[]>();
@@ -55,8 +63,12 @@ export class PipelineView extends ItemView {
 			if (bucket) bucket.push(person);
 		}
 
-		// Render only stages that have contacts OR are core sales stages
-		const visibleStages: DealStage[] = ['lead', 'prospect', 'proposal', 'negotiation', 'closed-won', 'closed-lost'];
+		// Render the core sales stages, plus any other stage that has contacts
+		// (a contact moved to "nurture" should not vanish from the board)
+		const coreStages: DealStage[] = ['lead', 'prospect', 'proposal', 'negotiation', 'closed-won', 'closed-lost'];
+		const visibleStages: DealStage[] = DEAL_STAGE_ORDER.filter(
+			s => coreStages.includes(s) || (byStage.get(s)?.length ?? 0) > 0
+		);
 
 		for (const stage of visibleStages) {
 			const contacts = byStage.get(stage) ?? [];
@@ -140,9 +152,16 @@ export class PipelineView extends ItemView {
 					void (async () => {
 						const newStage = moveSelect.value as DealStage;
 						if (!newStage) return;
-						await this.app.fileManager.processFrontMatter(person.file, (fm) => {
-							fm['deal-stage'] = newStage;
-						});
+						try {
+							await this.app.fileManager.processFrontMatter(person.file, (fm) => {
+								fm['deal-stage'] = newStage;
+							});
+						} catch (err) {
+							console.error('Arcadia Connect: could not move deal stage', err);
+							new Notice(`Could not update ${person.name}. The note may be open in another app.`);
+							moveSelect.value = '';
+							return;
+						}
 						this.personManager.updatePerson(person.file);
 						new Notice(`Moved ${person.name} to ${DEAL_STAGE_LABELS[newStage]}`);
 						this.renderBoard();
@@ -169,6 +188,20 @@ export class PipelineView extends ItemView {
 				});
 			}
 		}
+	}
+
+	private renderLocked(): void {
+		if (!this.boardEl) return;
+		const locked = this.boardEl.createDiv({ cls: 'arcadia-locked' });
+		locked.createDiv({ cls: 'arcadia-locked-title', text: 'Deal pipeline is a premium feature' });
+		locked.createDiv({
+			cls: 'arcadia-locked-text',
+			text: 'Enter a license key in the Arcadia Connect settings to unlock the pipeline board, or get a license below.',
+		});
+		const btn = locked.createEl('button', { text: 'Get premium', cls: 'mod-cta' });
+		btn.addEventListener('click', () => {
+			window.open(PREMIUM_PURCHASE_URL, '_blank');
+		});
 	}
 
 	async onClose(): Promise<void> {

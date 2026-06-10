@@ -1,7 +1,7 @@
-import { App, PluginSettingTab, Setting } from 'obsidian';
+import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type ArcadiaConnectPlugin from './main';
-import { ArcadiaConnectSettings } from './types';
-import { validateLicense } from './license';
+import { ArcadiaConnectSettings, PREMIUM_PURCHASE_URL } from './types';
+import { isPremiumActive, graceExpiryDate } from './license';
 
 export class ArcadiaConnectSettingTab extends PluginSettingTab {
 	plugin: ArcadiaConnectPlugin;
@@ -58,16 +58,31 @@ export class ArcadiaConnectSettingTab extends PluginSettingTab {
 				}));
 
 		new Setting(containerEl).setName('License').setHeading();
+		containerEl.createEl('p', {
+			text: 'Premium unlocks the deal pipeline, the interaction timeline, and AI follow-up suggestions.',
+			cls: 'setting-item-description',
+		});
 
-		const licenseStatus = this.plugin.settings.licenseStatus;
-		const isPro = this.plugin.settings.isPro && licenseStatus?.valid;
-		const statusDesc = isPro
-			? `active${licenseStatus?.customerEmail ? ` (${licenseStatus.customerEmail})` : ''}${licenseStatus?.expiresAt ? ` - expires ${licenseStatus.expiresAt}` : ''}`
-			: 'No active license. Enter your license key and click validate.';
+		const status = this.plugin.settings.licenseStatus;
+		const premiumActive = isPremiumActive(this.plugin.settings);
 
-		const licenseStatusEl = containerEl.createEl('p', {
+		let statusDesc: string;
+		if (status?.valid) {
+			statusDesc = `Active${status.customerEmail ? ` (${status.customerEmail})` : ''}${status.expiresAt ? `, expires ${status.expiresAt}` : ''}`;
+		} else if (status?.offline && premiumActive) {
+			const expiry = graceExpiryDate(status);
+			statusDesc = `Active (license server unreachable, grace period until ${expiry ? expiry.toLocaleDateString() : 'revalidation'})`;
+		} else if (status?.offline) {
+			statusDesc = 'Could not reach the license server. Premium features are paused until the license can be revalidated.';
+		} else if (status) {
+			statusDesc = 'Invalid or expired. Check your key and click validate.';
+		} else {
+			statusDesc = 'No active license. Enter your license key and click validate.';
+		}
+
+		containerEl.createEl('p', {
 			text: `License status: ${statusDesc}`,
-			cls: isPro ? 'mod-success' : 'mod-warning',
+			cls: premiumActive ? 'mod-success' : 'mod-warning',
 		});
 
 		new Setting(containerEl)
@@ -87,20 +102,21 @@ export class ArcadiaConnectSettingTab extends PluginSettingTab {
 				.setCta()
 				.onClick(async () => {
 					const key = this.plugin.settings.licenseKey.trim();
-					if (!key) return;
-					btn.setButtonText('Checking...').setDisabled(true);
-					const status = await validateLicense(key);
-					this.plugin.settings.licenseStatus = status;
-					this.plugin.settings.isPro = status.valid;
-					await this.plugin.saveSettings();
-					btn.setButtonText('Validate').setDisabled(false);
-					if (status.valid) {
-						licenseStatusEl.textContent = `License status: active${status.customerEmail ? ` (${status.customerEmail})` : ''}`;
-						licenseStatusEl.className = 'mod-success';
-					} else {
-						licenseStatusEl.textContent = 'License status: invalid or expired. Check your key and try again.';
-						licenseStatusEl.className = 'mod-warning';
+					if (!key) {
+						new Notice('Enter a license key first.');
+						return;
 					}
+					btn.setButtonText('Checking...').setDisabled(true);
+					const result = await this.plugin.refreshLicense();
+					btn.setButtonText('Validate').setDisabled(false);
+					if (result?.valid) {
+						new Notice('License validated. Premium features unlocked.');
+					} else if (result?.offline) {
+						new Notice('Could not reach the license server. Check your connection and try again.');
+					} else {
+						new Notice('License key is invalid or expired.');
+					}
+					this.display();
 				})
 			);
 
@@ -108,7 +124,7 @@ export class ArcadiaConnectSettingTab extends PluginSettingTab {
 			.addButton(btn => btn
 				.setButtonText('Get premium')
 				.onClick(() => {
-					window.open('https://arcadia-studio.lemonsqueezy.com', '_blank');
+					window.open(PREMIUM_PURCHASE_URL, '_blank');
 				})
 			);
 

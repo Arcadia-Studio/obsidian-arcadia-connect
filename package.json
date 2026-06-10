@@ -1,11 +1,11 @@
 {
 	"name": "arcadia-connect",
-	"version": "1.2.10",
+	"version": "1.2.11",
 	"description": "Personal CRM with @-mention people linking for Obsidian",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
-		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"build": "tsc -noEmit && node esbuild.config.mjs production",
 		"lint": "eslint src/"
 	},
 	"keywords": [

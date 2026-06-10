@@ -1,3 +1,11 @@
+---
+file-role: arcadia
+status: draft
+notebook: The Study
+created: 2026-05-28
+updated: 2026-06-10
+---
+
 # Obsidian Community Plugins Submission
 
 This file contains the entry to add to `community-plugins.json` in the
@@ -6,15 +14,15 @@ This file contains the entry to add to `community-plugins.json` in the
 ## Steps
 
 1. Fork https://github.com/obsidianmd/obsidian-releases
-2. Edit `community-plugins.json` — add the entry below to the array (alphabetical by id)
+2. Edit `community-plugins.json`: add the entry below to the array (alphabetical by id)
 3. Open a PR titled: "Add plugin: Arcadia Connect"
-4. Wait for review (typically 1–4 weeks)
+4. Wait for review (typically 1 to 4 weeks)
 
 The plugin must have:
 - [x] `manifest.json` at repo root
 - [x] A release tagged `v{version}` with `main.js`, `manifest.json`, `styles.css` attached
 - [x] README with description and usage instructions
-- [x] No `main.js` hardcoded in the repo root required — release assets serve as the source
+- [x] No `main.js` hardcoded in the repo root required (release assets serve as the source)
 
 ## community-plugins.json Entry
 
@@ -22,8 +30,8 @@ The plugin must have:
 {
   "id": "arcadia-connect",
   "name": "Arcadia Connect",
-  "author": "Arcadia Studio",
-  "description": "Personal CRM for Obsidian: @-mention people across notes, log interactions, visualize a deal pipeline, get AI-powered follow-up suggestions.",
+  "author": "Peter J. Carter",
+  "description": "Personal CRM: @-mention contacts in notes, log interactions, manage a deal pipeline, and get AI-powered follow-up suggestions.",
   "repo": "Arcadia-Studio/obsidian-arcadia-connect"
 }
 ```
@@ -40,12 +48,12 @@ Add this entry into the array in `community-plugins.json`, maintaining alphabeti
 
 **Plugin ID:** arcadia-connect
 **Name:** Arcadia Connect
-**Author:** Arcadia Studio
+**Author:** Peter J. Carter
 **Repo:** Arcadia-Studio/obsidian-arcadia-connect
 
 ### Description
-Personal CRM layer for Obsidian. Link people across notes with @-mentions, log interactions,
-visualize a deal pipeline, and get AI-powered follow-up suggestions — without leaving your vault.
+Personal CRM layer for your vault. Link people across notes with @-mentions, log interactions,
+manage a deal pipeline, and get AI-powered follow-up suggestions without leaving your notes.
 
 ### Checklist
 - [x] I have read the plugin developer guidelines

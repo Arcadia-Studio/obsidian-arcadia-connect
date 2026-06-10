@@ -1,5 +1,6 @@
 import { App, TFile, normalizePath } from 'obsidian';
 import { MentionInstance } from './types';
+import { localDateString } from './date-utils';
 
 export class MentionScanner {
 	private app: App;
@@ -34,15 +35,13 @@ export class MentionScanner {
 		if (!cache) return;
 
 		// Scan resolved links that point to the people folder
-		const peoplePath = normalizePath(this.peopleFolder);
-
 		if (cache.links) {
 			for (const link of cache.links) {
 				const resolved = this.app.metadataCache.getFirstLinkpathDest(
 					link.link,
 					file.path
 				);
-				if (resolved && resolved.path.startsWith(peoplePath)) {
+				if (resolved && this.isInPeopleFolder(resolved)) {
 					this.addMention(resolved.basename, file, link.position.start.line);
 				}
 			}
@@ -55,7 +54,7 @@ export class MentionScanner {
 					embed.link,
 					file.path
 				);
-				if (resolved && resolved.path.startsWith(peoplePath)) {
+				if (resolved && this.isInPeopleFolder(resolved)) {
 					this.addMention(resolved.basename, file, embed.position.start.line);
 				}
 			}
@@ -93,7 +92,7 @@ export class MentionScanner {
 		}
 
 		// Fall back to file modification time
-		return new Date(file.stat.mtime).toISOString().slice(0, 10);
+		return localDateString(new Date(file.stat.mtime));
 	}
 
 	private removeFileFromIndex(file: TFile): void {
@@ -134,7 +133,11 @@ export class MentionScanner {
 
 	private isInPeopleFolder(file: TFile): boolean {
 		const folderPath = normalizePath(this.peopleFolder);
-		return file.path.startsWith(folderPath);
+		if (!folderPath || folderPath === '/') {
+			return true;
+		}
+		// Trailing slash prevents "People" from matching "People-Archive/x.md"
+		return file.path.startsWith(folderPath + '/');
 	}
 
 	onFileChange(file: TFile): void {

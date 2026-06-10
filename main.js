@@ -28,7 +28,7 @@ __export(main_exports, {
   default: () => ArcadiaConnectPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian11 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 
 // src/types.ts
 var DEFAULT_SETTINGS = {
@@ -47,6 +47,7 @@ var DEFAULT_SETTINGS = {
 var VIEW_TYPE_PEOPLE = "arcadia-connect-people";
 var VIEW_TYPE_TIMELINE = "arcadia-connect-timeline";
 var VIEW_TYPE_PIPELINE = "arcadia-connect-pipeline";
+var PREMIUM_PURCHASE_URL = "https://arcadia-studio.lemonsqueezy.com";
 var PERSON_NOTE_TEMPLATE = `---
 file-role: crm-contact
 type: person
@@ -105,32 +106,80 @@ var import_obsidian2 = require("obsidian");
 // src/license.ts
 var import_obsidian = require("obsidian");
 var LICENSE_CACHE_DURATION = 24 * 60 * 60 * 1e3;
+var OFFLINE_GRACE_PERIOD = 14 * 24 * 60 * 60 * 1e3;
 async function validateLicense(licenseKey, instanceName = "obsidian") {
-  var _a, _b, _c;
+  var _a, _b;
+  let response;
   try {
-    const response = await (0, import_obsidian.requestUrl)({
+    response = await (0, import_obsidian.requestUrl)({
       url: "https://api.lemonsqueezy.com/v1/licenses/validate",
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Accept": "application/json"
       },
-      body: JSON.stringify({ license_key: licenseKey, instance_name: instanceName })
+      body: JSON.stringify({ license_key: licenseKey, instance_name: instanceName }),
+      throw: false
     });
-    const data = response.json;
-    if (data.valid) {
-      return {
-        valid: true,
-        instanceId: (_a = data.instance) == null ? void 0 : _a.id,
-        customerEmail: (_b = data.meta) == null ? void 0 : _b.customer_email,
-        expiresAt: (_c = data.license_key) == null ? void 0 : _c.expires_at,
-        lastChecked: Date.now()
-      };
-    }
-    return { valid: false, lastChecked: Date.now() };
   } catch (e) {
-    return { valid: false, lastChecked: Date.now() };
+    return {
+      valid: false,
+      offline: true,
+      message: "Could not reach the license server.",
+      lastChecked: Date.now()
+    };
   }
+  let data = null;
+  try {
+    data = (_a = response.json) != null ? _a : null;
+  } catch (e) {
+  }
+  const transient = response.status >= 500 || response.status === 429 || data === null;
+  if (!transient && (data == null ? void 0 : data.valid) === true) {
+    const instance = data.instance;
+    const meta = data.meta;
+    const licenseInfo = data.license_key;
+    const now = Date.now();
+    return {
+      valid: true,
+      instanceId: instance == null ? void 0 : instance.id,
+      customerEmail: meta == null ? void 0 : meta.customer_email,
+      expiresAt: (_b = licenseInfo == null ? void 0 : licenseInfo.expires_at) != null ? _b : void 0,
+      lastChecked: now,
+      lastValidated: now
+    };
+  }
+  if (!transient && (data == null ? void 0 : data.valid) === false) {
+    const detail = typeof data.error === "string" ? data.error : "License key is invalid or expired.";
+    return { valid: false, message: detail, lastChecked: Date.now() };
+  }
+  return {
+    valid: false,
+    offline: true,
+    message: `License server returned an unexpected response (HTTP ${response.status}). Will retry later.`,
+    lastChecked: Date.now()
+  };
+}
+function isCacheValid(status) {
+  return Date.now() - status.lastChecked < LICENSE_CACHE_DURATION;
+}
+function isPremiumActive(settings) {
+  var _a;
+  const status = settings.licenseStatus;
+  if (!status)
+    return false;
+  if (status.valid)
+    return true;
+  if (status.offline) {
+    const lastValidated = (_a = status.lastValidated) != null ? _a : 0;
+    return lastValidated > 0 && Date.now() - lastValidated < OFFLINE_GRACE_PERIOD;
+  }
+  return false;
+}
+function graceExpiryDate(status) {
+  if (!(status == null ? void 0 : status.offline) || !status.lastValidated)
+    return null;
+  return new Date(status.lastValidated + OFFLINE_GRACE_PERIOD);
 }
 
 // src/settings.ts
@@ -159,12 +208,28 @@ var ArcadiaConnectSettingTab = class extends import_obsidian2.PluginSettingTab {
       await this.plugin.saveSettings();
     }));
     new import_obsidian2.Setting(containerEl).setName("License").setHeading();
-    const licenseStatus = this.plugin.settings.licenseStatus;
-    const isPro = this.plugin.settings.isPro && (licenseStatus == null ? void 0 : licenseStatus.valid);
-    const statusDesc = isPro ? `active${(licenseStatus == null ? void 0 : licenseStatus.customerEmail) ? ` (${licenseStatus.customerEmail})` : ""}${(licenseStatus == null ? void 0 : licenseStatus.expiresAt) ? ` - expires ${licenseStatus.expiresAt}` : ""}` : "No active license. Enter your license key and click validate.";
-    const licenseStatusEl = containerEl.createEl("p", {
+    containerEl.createEl("p", {
+      text: "Premium unlocks the deal pipeline, the interaction timeline, and AI follow-up suggestions.",
+      cls: "setting-item-description"
+    });
+    const status = this.plugin.settings.licenseStatus;
+    const premiumActive = isPremiumActive(this.plugin.settings);
+    let statusDesc;
+    if (status == null ? void 0 : status.valid) {
+      statusDesc = `Active${status.customerEmail ? ` (${status.customerEmail})` : ""}${status.expiresAt ? `, expires ${status.expiresAt}` : ""}`;
+    } else if ((status == null ? void 0 : status.offline) && premiumActive) {
+      const expiry = graceExpiryDate(status);
+      statusDesc = `Active (license server unreachable, grace period until ${expiry ? expiry.toLocaleDateString() : "revalidation"})`;
+    } else if (status == null ? void 0 : status.offline) {
+      statusDesc = "Could not reach the license server. Premium features are paused until the license can be revalidated.";
+    } else if (status) {
+      statusDesc = "Invalid or expired. Check your key and click validate.";
+    } else {
+      statusDesc = "No active license. Enter your license key and click validate.";
+    }
+    containerEl.createEl("p", {
       text: `License status: ${statusDesc}`,
-      cls: isPro ? "mod-success" : "mod-warning"
+      cls: premiumActive ? "mod-success" : "mod-warning"
     });
     new import_obsidian2.Setting(containerEl).setName("License key").setDesc("Enter your license key to activate premium features.").addText((text) => {
       text.setPlaceholder("xxxx-xxxx-xxxx-xxxx").setValue(this.plugin.settings.licenseKey).onChange(async (value) => {
@@ -174,26 +239,26 @@ var ArcadiaConnectSettingTab = class extends import_obsidian2.PluginSettingTab {
     }).addButton(
       (btn) => btn.setButtonText("Validate").setCta().onClick(async () => {
         const key = this.plugin.settings.licenseKey.trim();
-        if (!key)
+        if (!key) {
+          new import_obsidian2.Notice("Enter a license key first.");
           return;
-        btn.setButtonText("Checking...").setDisabled(true);
-        const status = await validateLicense(key);
-        this.plugin.settings.licenseStatus = status;
-        this.plugin.settings.isPro = status.valid;
-        await this.plugin.saveSettings();
-        btn.setButtonText("Validate").setDisabled(false);
-        if (status.valid) {
-          licenseStatusEl.textContent = `License status: active${status.customerEmail ? ` (${status.customerEmail})` : ""}`;
-          licenseStatusEl.className = "mod-success";
-        } else {
-          licenseStatusEl.textContent = "License status: invalid or expired. Check your key and try again.";
-          licenseStatusEl.className = "mod-warning";
         }
+        btn.setButtonText("Checking...").setDisabled(true);
+        const result = await this.plugin.refreshLicense();
+        btn.setButtonText("Validate").setDisabled(false);
+        if (result == null ? void 0 : result.valid) {
+          new import_obsidian2.Notice("License validated. Premium features unlocked.");
+        } else if (result == null ? void 0 : result.offline) {
+          new import_obsidian2.Notice("Could not reach the license server. Check your connection and try again.");
+        } else {
+          new import_obsidian2.Notice("License key is invalid or expired.");
+        }
+        this.display();
       })
     );
     new import_obsidian2.Setting(containerEl).addButton(
       (btn) => btn.setButtonText("Get premium").onClick(() => {
-        window.open("https://arcadia-studio.lemonsqueezy.com", "_blank");
+        window.open(PREMIUM_PURCHASE_URL, "_blank");
       })
     );
     new import_obsidian2.Setting(containerEl).setName("AI enrichment").setHeading();
@@ -234,6 +299,19 @@ var ArcadiaConnectSettingTab = class extends import_obsidian2.PluginSettingTab {
 
 // src/person-manager.ts
 var import_obsidian3 = require("obsidian");
+
+// src/date-utils.ts
+function localDateString(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+// src/person-manager.ts
+function sanitizePersonName(name) {
+  return name.replace(/[\\/:*?"<>|#^[\]]/g, "").replace(/\s+/g, " ").trim();
+}
 var PersonManager = class {
   constructor(app, peopleFolder) {
     this.people = /* @__PURE__ */ new Map();
@@ -248,14 +326,7 @@ var PersonManager = class {
   }
   scanPeopleFolder() {
     this.people.clear();
-    const folderPath = (0, import_obsidian3.normalizePath)(this.peopleFolder);
-    const folder = this.app.vault.getAbstractFileByPath(folderPath);
-    if (!folder || !(folder instanceof import_obsidian3.TFolder)) {
-      return;
-    }
-    const files = folder.children.filter(
-      (f) => f instanceof import_obsidian3.TFile && f.extension === "md"
-    );
+    const files = this.app.vault.getMarkdownFiles().filter((f) => this.isInPeopleFolder(f));
     for (const file of files) {
       const person = this.parsePersonFile(file);
       if (person) {
@@ -343,7 +414,7 @@ var PersonManager = class {
     return score;
   }
   getOverdueFollowUps(now = new Date()) {
-    const today = now.toISOString().split("T")[0];
+    const today = localDateString(now);
     return this.getAllPeople().filter((p) => {
       if (!p.nextFollowUp)
         return false;
@@ -353,7 +424,7 @@ var PersonManager = class {
     });
   }
   getDueToday(now = new Date()) {
-    const today = now.toISOString().split("T")[0];
+    const today = localDateString(now);
     return this.getAllPeople().filter((p) => {
       if (!p.nextFollowUp)
         return false;
@@ -374,39 +445,57 @@ var PersonManager = class {
         fm["follow-up-status"] = "done";
       }
     });
-    const content = await this.app.vault.read(person.file);
-    const interactionLine = `- ${date} \u2014 **${type}**: ${summary}`;
-    let updatedContent;
+    const interactionLine = `- ${date} - **${type}**: ${summary}`;
     const logHeader = "## Interaction Log";
-    if (content.includes(logHeader)) {
-      updatedContent = content.replace(
-        logHeader + "\n",
-        logHeader + "\n" + interactionLine + "\n"
-      );
-    } else {
-      updatedContent = content + "\n" + logHeader + "\n" + interactionLine + "\n";
-    }
-    await this.app.vault.modify(person.file, updatedContent);
+    await this.app.vault.process(person.file, (content) => {
+      if (content.includes(logHeader + "\n")) {
+        return content.replace(
+          logHeader + "\n",
+          logHeader + "\n" + interactionLine + "\n"
+        );
+      }
+      if (content.includes(logHeader)) {
+        return content.replace(logHeader, logHeader + "\n" + interactionLine);
+      }
+      return content + "\n" + logHeader + "\n" + interactionLine + "\n";
+    });
     this.updatePerson(person.file);
   }
   async createPersonNote(name) {
-    const folderPath = (0, import_obsidian3.normalizePath)(this.peopleFolder);
-    const folder = this.app.vault.getAbstractFileByPath(folderPath);
-    if (!folder) {
-      await this.app.vault.createFolder(folderPath);
+    const cleanName = sanitizePersonName(name);
+    if (!cleanName) {
+      throw new Error("Person name contains no usable characters.");
     }
-    const content = PERSON_NOTE_TEMPLATE.replace(/\{\{name\}\}/g, name);
-    const filePath = (0, import_obsidian3.normalizePath)(`${this.peopleFolder}/${name}.md`);
+    const folderPath = (0, import_obsidian3.normalizePath)(this.peopleFolder);
+    const useFolder = folderPath && folderPath !== "/";
+    if (useFolder) {
+      const folder = this.app.vault.getAbstractFileByPath(folderPath);
+      if (!folder) {
+        await this.app.vault.createFolder(folderPath);
+      } else if (!(folder instanceof import_obsidian3.TFolder)) {
+        throw new Error(`"${folderPath}" exists but is not a folder.`);
+      }
+    }
+    const filePath = (0, import_obsidian3.normalizePath)(
+      useFolder ? `${folderPath}/${cleanName}.md` : `${cleanName}.md`
+    );
+    const existing = this.app.vault.getAbstractFileByPath(filePath);
+    if (existing instanceof import_obsidian3.TFile) {
+      this.updatePerson(existing);
+      return existing;
+    }
+    const content = PERSON_NOTE_TEMPLATE.replace(/\{\{name\}\}/g, cleanName);
     const file = await this.app.vault.create(filePath, content);
     const person = {
       file,
-      name,
+      name: cleanName,
       followUpStatus: "pending"
     };
-    this.people.set(name.toLowerCase(), person);
+    this.people.set(cleanName.toLowerCase(), person);
     return file;
   }
   updatePerson(file) {
+    this.removePerson(file);
     const person = this.parsePersonFile(file);
     if (person) {
       this.people.set(person.name.toLowerCase(), person);
@@ -422,7 +511,10 @@ var PersonManager = class {
   }
   isInPeopleFolder(file) {
     const folderPath = (0, import_obsidian3.normalizePath)(this.peopleFolder);
-    return file.path.startsWith(folderPath);
+    if (!folderPath || folderPath === "/") {
+      return true;
+    }
+    return file.path.startsWith(folderPath + "/");
   }
 };
 
@@ -451,14 +543,13 @@ var MentionScanner = class {
     const cache = this.app.metadataCache.getFileCache(file);
     if (!cache)
       return;
-    const peoplePath = (0, import_obsidian4.normalizePath)(this.peopleFolder);
     if (cache.links) {
       for (const link of cache.links) {
         const resolved = this.app.metadataCache.getFirstLinkpathDest(
           link.link,
           file.path
         );
-        if (resolved && resolved.path.startsWith(peoplePath)) {
+        if (resolved && this.isInPeopleFolder(resolved)) {
           this.addMention(resolved.basename, file, link.position.start.line);
         }
       }
@@ -469,7 +560,7 @@ var MentionScanner = class {
           embed.link,
           file.path
         );
-        if (resolved && resolved.path.startsWith(peoplePath)) {
+        if (resolved && this.isInPeopleFolder(resolved)) {
           this.addMention(resolved.basename, file, embed.position.start.line);
         }
       }
@@ -499,7 +590,7 @@ var MentionScanner = class {
     if (dateMatch) {
       return dateMatch[1];
     }
-    return new Date(file.stat.mtime).toISOString().slice(0, 10);
+    return localDateString(new Date(file.stat.mtime));
   }
   removeFileFromIndex(file) {
     for (const [key, mentions] of this.mentionIndex.entries()) {
@@ -530,7 +621,10 @@ var MentionScanner = class {
   }
   isInPeopleFolder(file) {
     const folderPath = (0, import_obsidian4.normalizePath)(this.peopleFolder);
-    return file.path.startsWith(folderPath);
+    if (!folderPath || folderPath === "/") {
+      return true;
+    }
+    return file.path.startsWith(folderPath + "/");
   }
   onFileChange(file) {
     if (!this.isInPeopleFolder(file)) {
@@ -590,21 +684,27 @@ var MentionPostProcessor = class {
       return;
     const escapedTrigger = trigger.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(
-      `(?:^|(?<=\\s|[([{,;:!?]))${escapedTrigger}([A-Z][a-zA-Z]*(?:\\s[A-Z][a-zA-Z]*)*)`,
+      `(^|[\\s([{,;:!?])${escapedTrigger}([A-Z][a-zA-Z]*(?:\\s[A-Z][a-zA-Z]*)*)`,
       "g"
     );
     const matches = [];
     let match;
     while ((match = regex.exec(text)) !== null) {
-      const name = match[1];
-      const person = this.personManager.getPersonByName(name);
-      if (person) {
-        matches.push({
-          index: match.index,
-          fullMatch: match[0],
-          name
-        });
+      const prefixLength = match[1].length;
+      let name = match[2];
+      while (name && !this.personManager.getPersonByName(name)) {
+        const cut = name.lastIndexOf(" ");
+        name = cut === -1 ? "" : name.slice(0, cut);
       }
+      if (!name)
+        continue;
+      const fullMatch = trigger + name;
+      matches.push({
+        index: match.index + prefixLength,
+        fullMatch,
+        name
+      });
+      regex.lastIndex = match.index + prefixLength + fullMatch.length;
     }
     if (matches.length === 0)
       return;
@@ -752,7 +852,7 @@ var ProfileCard = class {
 };
 
 // src/people-view.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/interaction-logger.ts
 var import_obsidian5 = require("obsidian");
@@ -768,7 +868,7 @@ var InteractionLoggerModal = class extends import_obsidian5.Modal {
     contentEl.empty();
     contentEl.addClass("arcadia-interaction-modal");
     contentEl.createEl("h2", { text: "Log interaction" });
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
     let selectedPerson = this.preselectedPerson;
     let selectedType = "call";
     let selectedDate = today;
@@ -777,7 +877,7 @@ var InteractionLoggerModal = class extends import_obsidian5.Modal {
     if (!this.preselectedPerson) {
       const people = this.personManager.getAllPeople();
       new import_obsidian5.Setting(contentEl).setName("Person").setDesc("Who did you interact with?").addDropdown((dd) => {
-        dd.addOption("", "\u2014 select a person \u2014");
+        dd.addOption("", "Select a person...");
         for (const p of people.sort((a, b) => a.name.localeCompare(b.name))) {
           dd.addOption(p.name, p.name);
         }
@@ -839,6 +939,9 @@ var InteractionLoggerModal = class extends import_obsidian5.Modal {
           new import_obsidian5.Notice("Please add a summary.");
           return;
         }
+        if (!selectedDate) {
+          selectedDate = today;
+        }
         try {
           await this.personManager.logInteraction(
             selectedPerson,
@@ -884,8 +987,8 @@ var SetFollowUpModal = class extends import_obsidian5.Modal {
       text.inputEl.type = "date";
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 7);
-      text.setValue(nextWeek.toISOString().split("T")[0]);
-      followUpDate = nextWeek.toISOString().split("T")[0];
+      followUpDate = localDateString(nextWeek);
+      text.setValue(followUpDate);
       text.onChange((value) => {
         followUpDate = value;
       });
@@ -907,13 +1010,19 @@ var SetFollowUpModal = class extends import_obsidian5.Modal {
           new import_obsidian5.Notice("Please select a date.");
           return;
         }
-        await this.app.fileManager.processFrontMatter(this.person.file, (fm) => {
-          fm["next-follow-up"] = followUpDate;
-          fm["follow-up-status"] = "pending";
-          if (notes.trim()) {
-            fm["follow-up-note"] = notes.trim();
-          }
-        });
+        try {
+          await this.app.fileManager.processFrontMatter(this.person.file, (fm) => {
+            fm["next-follow-up"] = followUpDate;
+            fm["follow-up-status"] = "pending";
+            if (notes.trim()) {
+              fm["follow-up-note"] = notes.trim();
+            }
+          });
+        } catch (err) {
+          console.error("Arcadia Connect: could not set follow-up", err);
+          new import_obsidian5.Notice("Could not update the contact note.");
+          return;
+        }
         new import_obsidian5.Notice(`Follow-up set for ${this.person.name} on ${followUpDate}`);
         this.close();
         (_a = this.onSuccess) == null ? void 0 : _a.call(this);
@@ -925,8 +1034,56 @@ var SetFollowUpModal = class extends import_obsidian5.Modal {
   }
 };
 
+// src/name-modal.ts
+var import_obsidian6 = require("obsidian");
+var NamePromptModal = class extends import_obsidian6.Modal {
+  constructor(app, onSubmit) {
+    super(app);
+    this.submitted = false;
+    this.onSubmit = onSubmit;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: "Create person note" });
+    const input = contentEl.createEl("input", {
+      cls: "arcadia-connect-modal-input",
+      attr: { type: "text", placeholder: "Full name" }
+    });
+    const buttons = contentEl.createDiv({ cls: "arcadia-connect-modal-buttons" });
+    const cancelBtn = buttons.createEl("button", { text: "Cancel" });
+    cancelBtn.addEventListener("click", () => this.close());
+    const createBtn = buttons.createEl("button", { text: "Create", cls: "mod-cta" });
+    const submit = () => {
+      const value = input.value.trim();
+      this.submitted = true;
+      this.close();
+      this.onSubmit(value || null);
+    };
+    createBtn.addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      }
+    });
+    input.focus();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.submitted) {
+      this.submitted = true;
+      this.onSubmit(null);
+    }
+  }
+};
+function promptForPersonName(app) {
+  return new Promise((resolve) => {
+    new NamePromptModal(app, resolve).open();
+  });
+}
+
 // src/people-view.ts
-var PeopleView = class extends import_obsidian6.ItemView {
+var PeopleView = class extends import_obsidian7.ItemView {
   constructor(leaf, personManager, mentionScanner, profileCard) {
     super(leaf);
     this.searchQuery = "";
@@ -1017,7 +1174,7 @@ var PeopleView = class extends import_obsidian6.ItemView {
     this.listEl.empty();
     let people = this.searchQuery ? this.personManager.searchPeople(this.searchQuery) : this.personManager.getAllPeople();
     if (this.filterOverdue) {
-      const today2 = new Date().toISOString().split("T")[0];
+      const today2 = localDateString();
       people = people.filter((p) => {
         if (!p.nextFollowUp)
           return false;
@@ -1038,7 +1195,7 @@ var PeopleView = class extends import_obsidian6.ItemView {
       }
       return;
     }
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
     for (const person of people) {
       const item = this.listEl.createDiv({ cls: "arcadia-connect-person-item" });
       const followUpOverdue = person.nextFollowUp && person.followUpStatus !== "done" && person.nextFollowUp < today;
@@ -1156,68 +1313,17 @@ var PeopleView = class extends import_obsidian6.ItemView {
     }
   }
   async createNewPerson() {
-    const name = await this.promptForName();
+    const name = await promptForPersonName(this.app);
     if (!name)
       return;
-    const file = await this.personManager.createPersonNote(name);
-    await this.app.workspace.openLinkText(file.path, "", false);
+    try {
+      const file = await this.personManager.createPersonNote(name);
+      await this.app.workspace.openLinkText(file.path, "", false);
+    } catch (err) {
+      console.error("Arcadia Connect: could not create person note", err);
+      new import_obsidian7.Notice("Could not create the person note. Check the people folder setting.");
+    }
     this.renderList();
-  }
-  promptForName() {
-    return new Promise((resolve) => {
-      const modal = document.createElement("div");
-      modal.className = "arcadia-connect-name-modal";
-      const overlay = document.createElement("div");
-      overlay.className = "arcadia-connect-modal-overlay";
-      const content = document.createElement("div");
-      content.className = "arcadia-connect-modal-content";
-      const label = document.createElement("label");
-      label.textContent = "Person name:";
-      content.appendChild(label);
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "arcadia-connect-modal-input";
-      input.placeholder = "Full name";
-      content.appendChild(input);
-      const buttons = document.createElement("div");
-      buttons.className = "arcadia-connect-modal-buttons";
-      const cancelBtn = document.createElement("button");
-      cancelBtn.textContent = "Cancel";
-      cancelBtn.addEventListener("click", () => {
-        modal.remove();
-        resolve(null);
-      });
-      buttons.appendChild(cancelBtn);
-      const createBtn = document.createElement("button");
-      createBtn.textContent = "Create";
-      createBtn.className = "mod-cta";
-      createBtn.addEventListener("click", () => {
-        const value = input.value.trim();
-        modal.remove();
-        resolve(value || null);
-      });
-      buttons.appendChild(createBtn);
-      content.appendChild(buttons);
-      modal.appendChild(overlay);
-      modal.appendChild(content);
-      document.body.appendChild(modal);
-      overlay.addEventListener("click", () => {
-        modal.remove();
-        resolve(null);
-      });
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          const value = input.value.trim();
-          modal.remove();
-          resolve(value || null);
-        }
-        if (e.key === "Escape") {
-          modal.remove();
-          resolve(null);
-        }
-      });
-      input.focus();
-    });
   }
   async onClose() {
     await Promise.resolve();
@@ -1226,15 +1332,16 @@ var PeopleView = class extends import_obsidian6.ItemView {
 };
 
 // src/timeline-view.ts
-var import_obsidian7 = require("obsidian");
-var INTERACTION_RE = /^- (\d{4}-\d{2}-\d{2}) — \*\*(.+?)\*\*: (.+)$/;
-var TimelineView = class extends import_obsidian7.ItemView {
-  constructor(leaf, personManager) {
+var import_obsidian8 = require("obsidian");
+var INTERACTION_RE = new RegExp("^- (\\d{4}-\\d{2}-\\d{2}) [-\\u2014] \\*\\*(.+?)\\*\\*: (.+)$");
+var TimelineView = class extends import_obsidian8.ItemView {
+  constructor(leaf, personManager, isPremium) {
     super(leaf);
     this.entries = [];
     this.filterContact = "";
     this.listEl = null;
     this.personManager = personManager;
+    this.isPremium = isPremium;
   }
   getViewType() {
     return VIEW_TYPE_TIMELINE;
@@ -1272,8 +1379,31 @@ var TimelineView = class extends import_obsidian7.ItemView {
     await this.reload();
   }
   async reload() {
+    if (!this.listEl)
+      return;
+    if (!this.isPremium()) {
+      this.renderLocked();
+      return;
+    }
+    this.listEl.empty();
+    this.listEl.createDiv({ cls: "arcadia-timeline-empty", text: "Loading interactions..." });
     this.entries = await this.parseAllInteractions();
     this.renderEntries();
+  }
+  renderLocked() {
+    if (!this.listEl)
+      return;
+    this.listEl.empty();
+    const locked = this.listEl.createDiv({ cls: "arcadia-locked" });
+    locked.createDiv({ cls: "arcadia-locked-title", text: "Interaction timeline is a premium feature" });
+    locked.createDiv({
+      cls: "arcadia-locked-text",
+      text: "Enter a license key in the Arcadia Connect settings to unlock the timeline, or get a license below."
+    });
+    const btn = locked.createEl("button", { text: "Get premium", cls: "mod-cta" });
+    btn.addEventListener("click", () => {
+      window.open(PREMIUM_PURCHASE_URL, "_blank");
+    });
   }
   async parseAllInteractions() {
     const entries = [];
@@ -1318,10 +1448,10 @@ var TimelineView = class extends import_obsidian7.ItemView {
       empty.textContent = this.filterContact ? "No interactions found for that contact." : 'No interactions logged yet. Use "Log interaction" to get started.';
       return;
     }
-    const today = new Date().toISOString().split("T")[0];
-    const yesterday = new Date(Date.now() - 864e5).toISOString().split("T")[0];
-    const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().split("T")[0];
-    const monthAgo = new Date(Date.now() - 30 * 864e5).toISOString().split("T")[0];
+    const today = localDateString();
+    const yesterday = localDateString(new Date(Date.now() - 864e5));
+    const weekAgo = localDateString(new Date(Date.now() - 7 * 864e5));
+    const monthAgo = localDateString(new Date(Date.now() - 30 * 864e5));
     const getBucket = (date) => {
       if (date === today)
         return "Today";
@@ -1368,12 +1498,13 @@ var TimelineView = class extends import_obsidian7.ItemView {
 };
 
 // src/pipeline-view.ts
-var import_obsidian8 = require("obsidian");
-var PipelineView = class extends import_obsidian8.ItemView {
-  constructor(leaf, personManager) {
+var import_obsidian9 = require("obsidian");
+var PipelineView = class extends import_obsidian9.ItemView {
+  constructor(leaf, personManager, isPremium) {
     super(leaf);
     this.boardEl = null;
     this.personManager = personManager;
+    this.isPremium = isPremium;
   }
   getViewType() {
     return VIEW_TYPE_PIPELINE;
@@ -1405,8 +1536,12 @@ var PipelineView = class extends import_obsidian8.ItemView {
     if (!this.boardEl)
       return;
     this.boardEl.empty();
+    if (!this.isPremium()) {
+      this.renderLocked();
+      return;
+    }
     const people = this.personManager.getAllPeople();
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
     const byStage = /* @__PURE__ */ new Map();
     for (const stage of DEAL_STAGE_ORDER) {
       byStage.set(stage, []);
@@ -1417,7 +1552,13 @@ var PipelineView = class extends import_obsidian8.ItemView {
       if (bucket)
         bucket.push(person);
     }
-    const visibleStages = ["lead", "prospect", "proposal", "negotiation", "closed-won", "closed-lost"];
+    const coreStages = ["lead", "prospect", "proposal", "negotiation", "closed-won", "closed-lost"];
+    const visibleStages = DEAL_STAGE_ORDER.filter(
+      (s) => {
+        var _a2, _b2;
+        return coreStages.includes(s) || ((_b2 = (_a2 = byStage.get(s)) == null ? void 0 : _a2.length) != null ? _b2 : 0) > 0;
+      }
+    );
     for (const stage of visibleStages) {
       const contacts = (_b = byStage.get(stage)) != null ? _b : [];
       const column = this.boardEl.createDiv({ cls: `arcadia-pipeline-column arcadia-stage-${stage}` });
@@ -1484,11 +1625,18 @@ var PipelineView = class extends import_obsidian8.ItemView {
             const newStage = moveSelect.value;
             if (!newStage)
               return;
-            await this.app.fileManager.processFrontMatter(person.file, (fm) => {
-              fm["deal-stage"] = newStage;
-            });
+            try {
+              await this.app.fileManager.processFrontMatter(person.file, (fm) => {
+                fm["deal-stage"] = newStage;
+              });
+            } catch (err) {
+              console.error("Arcadia Connect: could not move deal stage", err);
+              new import_obsidian9.Notice(`Could not update ${person.name}. The note may be open in another app.`);
+              moveSelect.value = "";
+              return;
+            }
             this.personManager.updatePerson(person.file);
-            new import_obsidian8.Notice(`Moved ${person.name} to ${DEAL_STAGE_LABELS[newStage]}`);
+            new import_obsidian9.Notice(`Moved ${person.name} to ${DEAL_STAGE_LABELS[newStage]}`);
             this.renderBoard();
           })();
         });
@@ -1511,6 +1659,20 @@ var PipelineView = class extends import_obsidian8.ItemView {
       }
     }
   }
+  renderLocked() {
+    if (!this.boardEl)
+      return;
+    const locked = this.boardEl.createDiv({ cls: "arcadia-locked" });
+    locked.createDiv({ cls: "arcadia-locked-title", text: "Deal pipeline is a premium feature" });
+    locked.createDiv({
+      cls: "arcadia-locked-text",
+      text: "Enter a license key in the Arcadia Connect settings to unlock the pipeline board, or get a license below."
+    });
+    const btn = locked.createEl("button", { text: "Get premium", cls: "mod-cta" });
+    btn.addEventListener("click", () => {
+      window.open(PREMIUM_PURCHASE_URL, "_blank");
+    });
+  }
   async onClose() {
     await Promise.resolve();
   }
@@ -1518,6 +1680,12 @@ var PipelineView = class extends import_obsidian8.ItemView {
 
 // src/mention-extension.ts
 var import_autocomplete = require("@codemirror/autocomplete");
+var import_obsidian10 = require("obsidian");
+function buildWikilink(peopleFolder, name, trigger) {
+  const peoplePath = peopleFolder.replace(/\/+$/, "");
+  const target = peoplePath ? `${peoplePath}/${name}` : name;
+  return `[[${target}|${trigger}${name}]]`;
+}
 function createMentionExtension(personManager, settings) {
   return (0, import_autocomplete.autocompletion)({
     override: [
@@ -1563,8 +1731,7 @@ function mentionCompletionSource(context, personManager, settings) {
     info: person.role || void 0,
     type: "text",
     apply: (view, completion, from2, to) => {
-      const peoplePath = settings.peopleFolder.replace(/\/$/, "");
-      const wikilink = `[[${peoplePath}/${person.name}|${trigger}${person.name}]]`;
+      const wikilink = buildWikilink(settings.peopleFolder, person.name, trigger);
       view.dispatch({
         changes: { from: from2, to, insert: wikilink },
         annotations: import_autocomplete.pickedCompletion.of(completion)
@@ -1580,14 +1747,19 @@ function mentionCompletionSource(context, personManager, settings) {
         type: "text",
         boost: -1,
         apply: (view, completion, from2, to) => {
-          const peoplePath = settings.peopleFolder.replace(/\/$/, "");
-          const name = query.charAt(0).toUpperCase() + query.slice(1);
-          const wikilink = `[[${peoplePath}/${name}|${trigger}${name}]]`;
+          const capitalized = query.charAt(0).toUpperCase() + query.slice(1);
+          const name = sanitizePersonName(capitalized);
+          if (!name)
+            return;
+          const wikilink = buildWikilink(settings.peopleFolder, name, trigger);
           view.dispatch({
             changes: { from: from2, to, insert: wikilink },
             annotations: import_autocomplete.pickedCompletion.of(completion)
           });
-          void personManager.createPersonNote(name);
+          personManager.createPersonNote(name).catch((err) => {
+            console.error("Arcadia Connect: could not create person note", err);
+            new import_obsidian10.Notice(`Could not create a note for ${name}. Check the people folder setting.`);
+          });
         }
       });
     }
@@ -1600,7 +1772,7 @@ function mentionCompletionSource(context, personManager, settings) {
 }
 
 // src/followup-engine.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 var CHECK_INTERVAL_MS = 60 * 60 * 1e3;
 var FollowUpEngine = class {
   constructor(personManager) {
@@ -1620,7 +1792,7 @@ var FollowUpEngine = class {
     }
   }
   check() {
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
     if (today !== this.lastFiredDate) {
       this.firedToday.clear();
       this.lastFiredDate = today;
@@ -1646,9 +1818,9 @@ var FollowUpEngine = class {
     const prefix = isOverdue ? "Overdue" : "Follow-up due today";
     const msg = `${prefix}: ${person.name}`;
     if (person.organization) {
-      new import_obsidian9.Notice(`${msg} (${person.organization})`, 8e3);
+      new import_obsidian11.Notice(`${msg} (${person.organization})`, 8e3);
     } else {
-      new import_obsidian9.Notice(msg, 8e3);
+      new import_obsidian11.Notice(msg, 8e3);
     }
   }
   showOverdueSummary(overdue) {
@@ -1657,7 +1829,7 @@ var FollowUpEngine = class {
     } else {
       const names = overdue.slice(0, 3).map((p) => p.name).join(", ");
       const extra = overdue.length > 3 ? ` +${overdue.length - 3} more` : "";
-      new import_obsidian9.Notice(`${overdue.length} overdue follow-ups: ${names}${extra}`, 1e4);
+      new import_obsidian11.Notice(`${overdue.length} overdue follow-ups: ${names}${extra}`, 1e4);
     }
   }
   // Force a check (e.g., after vault opens or settings change)
@@ -1667,8 +1839,24 @@ var FollowUpEngine = class {
 };
 
 // src/ai-enrichment.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 var MAX_INTERACTION_LINES = 20;
+function apiErrorMessage(provider, response) {
+  var _a, _b;
+  let detail = "";
+  try {
+    const body = response.json;
+    detail = (_b = (_a = body == null ? void 0 : body.error) == null ? void 0 : _a.message) != null ? _b : "";
+  } catch (e) {
+  }
+  if (response.status === 401 || response.status === 403) {
+    return `${provider} rejected the API key. Check the key in the plugin settings.`;
+  }
+  if (response.status === 429) {
+    return `${provider} rate limit reached. Wait a moment and try again.`;
+  }
+  return `${provider} request failed (${response.status})${detail ? ": " + detail : ""}`;
+}
 function extractInteractionHistory(content) {
   const logStart = content.indexOf("## Interaction Log");
   if (logStart === -1)
@@ -1679,43 +1867,55 @@ function extractInteractionHistory(content) {
 }
 async function callAnthropic(apiKey, prompt) {
   var _a, _b, _c;
-  const response = await (0, import_obsidian10.requestUrl)({
-    url: "https://api.anthropic.com/v1/messages",
-    method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: 512,
-      messages: [{ role: "user", content: prompt }]
-    })
-  });
+  let response;
+  try {
+    response = await (0, import_obsidian12.requestUrl)({
+      url: "https://api.anthropic.com/v1/messages",
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        model: "claude-haiku-4-5-20251001",
+        max_tokens: 512,
+        messages: [{ role: "user", content: prompt }]
+      }),
+      throw: false
+    });
+  } catch (e) {
+    throw new Error("Could not reach the Anthropic API. Check your internet connection and try again.");
+  }
   if (response.status !== 200) {
-    throw new Error(`Anthropic API error ${response.status}: ${response.text}`);
+    throw new Error(apiErrorMessage("Anthropic", response));
   }
   const data = response.json;
   return (_c = (_b = (_a = data.content) == null ? void 0 : _a[0]) == null ? void 0 : _b.text) != null ? _c : "";
 }
 async function callOpenAI(apiKey, model, prompt) {
   var _a, _b, _c, _d;
-  const response = await (0, import_obsidian10.requestUrl)({
-    url: "https://api.openai.com/v1/chat/completions",
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 512,
-      messages: [{ role: "user", content: prompt }]
-    })
-  });
+  let response;
+  try {
+    response = await (0, import_obsidian12.requestUrl)({
+      url: "https://api.openai.com/v1/chat/completions",
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 512,
+        messages: [{ role: "user", content: prompt }]
+      }),
+      throw: false
+    });
+  } catch (e) {
+    throw new Error("Could not reach the OpenAI API. Check your internet connection and try again.");
+  }
   if (response.status !== 200) {
-    throw new Error(`OpenAI API error ${response.status}: ${response.text}`);
+    throw new Error(apiErrorMessage("OpenAI", response));
   }
   const data = response.json;
   return (_d = (_c = (_b = (_a = data.choices) == null ? void 0 : _a[0]) == null ? void 0 : _b.message) == null ? void 0 : _c.content) != null ? _d : "";
@@ -1778,9 +1978,10 @@ Keep the action concrete and immediate. Reference specific details from the hist
   }
   return parseAISuggestion(raw);
 }
-var AISuggestionModal = class extends import_obsidian10.Modal {
+var AISuggestionModal = class extends import_obsidian12.Modal {
   constructor(app, person, personManager, settings) {
     super(app);
+    this.isClosed = false;
     this.person = person;
     this.personManager = personManager;
     this.settings = settings;
@@ -1794,6 +1995,8 @@ var AISuggestionModal = class extends import_obsidian10.Modal {
     try {
       const content = await this.app.vault.read(this.person.file);
       const suggestion = await getSuggestedFollowUp(this.person, content, this.settings);
+      if (this.isClosed)
+        return;
       loadingEl.remove();
       const actionEl = contentEl.createDiv({ cls: "arcadia-ai-action" });
       actionEl.createDiv({ cls: "arcadia-ai-label", text: "Suggested action" });
@@ -1819,25 +2022,98 @@ var AISuggestionModal = class extends import_obsidian10.Modal {
       });
       appendBtn.addEventListener("click", () => {
         void (async () => {
-          const noteContent = await this.app.vault.read(this.person.file);
-          const today = new Date().toISOString().split("T")[0];
-          const entry = `
+          try {
+            const today = localDateString();
+            const entry = `
 ---
 **AI suggestion** (${today})
 ${suggestion.action}${suggestion.suggestedMessage ? "\n\n*Draft:* " + suggestion.suggestedMessage : ""}
 `;
-          await this.app.vault.modify(this.person.file, noteContent + entry);
-          new import_obsidian10.Notice("Suggestion appended to note.");
-          this.close();
+            await this.app.vault.process(this.person.file, (noteContent) => noteContent + entry);
+            new import_obsidian12.Notice("Suggestion appended to note.");
+            this.close();
+          } catch (err) {
+            console.error("Arcadia Connect: could not append AI suggestion", err);
+            new import_obsidian12.Notice("Could not append the suggestion to the note.");
+          }
         })();
       });
       const closeBtn = buttons.createEl("button", { text: "Dismiss" });
       closeBtn.addEventListener("click", () => this.close());
     } catch (err) {
+      if (this.isClosed)
+        return;
       loadingEl.remove();
       const errEl = contentEl.createDiv({ cls: "arcadia-ai-error" });
       errEl.textContent = err instanceof Error ? err.message : "Unknown error.";
       contentEl.createEl("button", { text: "Close" }).addEventListener("click", () => this.close());
+    }
+  }
+  onClose() {
+    this.isClosed = true;
+    this.contentEl.empty();
+  }
+};
+
+// src/premium-modal.ts
+var import_obsidian13 = require("obsidian");
+var PremiumModal = class extends import_obsidian13.Modal {
+  constructor(app, plugin, featureName) {
+    super(app);
+    this.statusEl = null;
+    this.plugin = plugin;
+    this.featureName = featureName;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: "Premium feature" });
+    contentEl.createEl("p", {
+      text: `${this.featureName} is part of Arcadia Connect premium.`
+    });
+    contentEl.createEl("p", {
+      text: "Enter a license key to unlock all premium features, or purchase one below.",
+      cls: "setting-item-description"
+    });
+    let enteredKey = "";
+    new import_obsidian13.Setting(contentEl).setName("License key").setDesc("Paste the key from your purchase email").addText((text) => {
+      text.setPlaceholder("xxxx-xxxx-xxxx-xxxx").onChange((value) => {
+        enteredKey = value.trim();
+      });
+    }).addButton(
+      (btn) => btn.setButtonText("Activate").setCta().onClick(() => {
+        void (async () => {
+          if (!enteredKey) {
+            this.showStatus("Enter a license key first.");
+            return;
+          }
+          btn.setButtonText("Checking...").setDisabled(true);
+          const status = await validateLicense(enteredKey);
+          btn.setButtonText("Activate").setDisabled(false);
+          if (status.valid) {
+            this.plugin.settings.licenseKey = enteredKey;
+            this.plugin.settings.licenseStatus = status;
+            this.plugin.settings.isPro = true;
+            await this.plugin.saveSettings();
+            new import_obsidian13.Notice("License activated. Premium features unlocked.");
+            this.close();
+          } else if (status.offline) {
+            this.showStatus("Could not reach the license server. Check your connection and try again.");
+          } else {
+            this.showStatus("License key is invalid or expired. Check the key and try again.");
+          }
+        })();
+      })
+    );
+    this.statusEl = contentEl.createEl("p", { cls: "arcadia-license-status" });
+    new import_obsidian13.Setting(contentEl).addButton(
+      (btn) => btn.setButtonText("Get premium").onClick(() => {
+        window.open(PREMIUM_PURCHASE_URL, "_blank");
+      })
+    );
+  }
+  showStatus(message) {
+    if (this.statusEl) {
+      this.statusEl.setText(message);
     }
   }
   onClose() {
@@ -1846,10 +2122,12 @@ ${suggestion.action}${suggestion.suggestedMessage ? "\n\n*Draft:* " + suggestion
 };
 
 // src/main.ts
-var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
+var LICENSE_RECHECK_INTERVAL_MS = 60 * 60 * 1e3;
+var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
   constructor() {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
+    this.offlineNoticeShown = false;
   }
   async onload() {
     await this.loadSettings();
@@ -1864,6 +2142,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
       this.profileCard
     );
     this.addSettingTab(new ArcadiaConnectSettingTab(this.app, this));
+    const isPremium = () => isPremiumActive(this.settings);
     this.registerView(VIEW_TYPE_PEOPLE, (leaf) => {
       return new PeopleView(
         leaf,
@@ -1873,10 +2152,10 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
       );
     });
     this.registerView(VIEW_TYPE_TIMELINE, (leaf) => {
-      return new TimelineView(leaf, this.personManager);
+      return new TimelineView(leaf, this.personManager, isPremium);
     });
     this.registerView(VIEW_TYPE_PIPELINE, (leaf) => {
-      return new PipelineView(leaf, this.personManager);
+      return new PipelineView(leaf, this.personManager, isPremium);
     });
     this.registerEditorExtension(
       createMentionExtension(this.personManager, this.settings)
@@ -1888,9 +2167,13 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
       void this.activatePeopleView();
     });
     this.addRibbonIcon("history", "Interaction timeline", () => {
+      if (!this.requirePremium("Interaction timeline"))
+        return;
       void this.activateView(VIEW_TYPE_TIMELINE);
     });
     this.addRibbonIcon("kanban-square", "Deal pipeline", () => {
+      if (!this.requirePremium("Deal pipeline"))
+        return;
       void this.activateView(VIEW_TYPE_PIPELINE);
     });
     this.addCommand({
@@ -1918,6 +2201,8 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
       id: "open-timeline",
       name: "Open interaction timeline",
       callback: () => {
+        if (!this.requirePremium("Interaction timeline"))
+          return;
         void this.activateView(VIEW_TYPE_TIMELINE);
       }
     });
@@ -1925,6 +2210,8 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
       id: "open-pipeline",
       name: "Open deal pipeline",
       callback: () => {
+        if (!this.requirePremium("Deal pipeline"))
+          return;
         void this.activateView(VIEW_TYPE_PIPELINE);
       }
     });
@@ -1939,7 +2226,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
     });
     this.addCommand({
       id: "ai-suggest-followup",
-      name: "AI: suggest follow-up for active contact",
+      name: "Suggest AI follow-up for active contact",
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (!file)
@@ -1948,6 +2235,8 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
         if (!person)
           return false;
         if (!checking) {
+          if (!this.requirePremium("AI follow-up suggestions"))
+            return true;
           new AISuggestionModal(this.app, person, this.personManager, this.settings).open();
         }
         return true;
@@ -1955,9 +2244,15 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
     });
     this.app.workspace.onLayoutReady(() => {
       this.personManager.initialize();
-      void this.mentionScanner.buildIndex();
+      this.mentionScanner.buildIndex();
       this.followUpEngine.start();
+      void this.refreshLicenseIfStale();
     });
+    this.registerInterval(
+      window.setInterval(() => {
+        void this.refreshLicenseIfStale();
+      }, LICENSE_RECHECK_INTERVAL_MS)
+    );
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
         if (this.personManager.isInPeopleFolder(file)) {
@@ -1969,7 +2264,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
     );
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
-        if (file instanceof import_obsidian11.TFile) {
+        if (file instanceof import_obsidian14.TFile) {
           if (this.personManager.isInPeopleFolder(file)) {
             this.personManager.removePerson(file);
           }
@@ -1980,8 +2275,8 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
     );
     this.registerEvent(
       this.app.vault.on("create", (file) => {
-        if (file instanceof import_obsidian11.TFile && this.personManager.isInPeopleFolder(file)) {
-          setTimeout(() => {
+        if (file instanceof import_obsidian14.TFile && this.personManager.isInPeopleFolder(file)) {
+          window.setTimeout(() => {
             this.personManager.updatePerson(file);
             this.refreshPeopleView();
           }, 500);
@@ -1989,11 +2284,11 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
       })
     );
     this.registerEvent(
-      this.app.vault.on("rename", (file, oldPath) => {
-        if (file instanceof import_obsidian11.TFile) {
-          setTimeout(() => {
+      this.app.vault.on("rename", (file) => {
+        if (file instanceof import_obsidian14.TFile) {
+          window.setTimeout(() => {
             this.personManager.scanPeopleFolder();
-            void this.mentionScanner.buildIndex();
+            this.mentionScanner.buildIndex();
             this.refreshPeopleView();
           }, 500);
         }
@@ -2012,8 +2307,66 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
     this.personManager.setPeopleFolder(this.settings.peopleFolder);
     this.mentionScanner.setPeopleFolder(this.settings.peopleFolder);
     this.personManager.scanPeopleFolder();
-    void this.mentionScanner.buildIndex();
+    this.mentionScanner.buildIndex();
     this.refreshPeopleView();
+  }
+  /**
+   * Returns true when premium features are available. Otherwise shows
+   * the upgrade modal for the named feature and returns false.
+   */
+  requirePremium(featureName) {
+    if (isPremiumActive(this.settings))
+      return true;
+    new PremiumModal(this.app, this, featureName).open();
+    return false;
+  }
+  /**
+   * Revalidates the stored license key when the cached status is stale.
+   * Network failure keeps the last successful validation and applies the
+   * offline grace period; it never deactivates a previously valid license
+   * outright.
+   */
+  async refreshLicenseIfStale() {
+    const key = this.settings.licenseKey.trim();
+    if (!key)
+      return;
+    const status = this.settings.licenseStatus;
+    if (status && isCacheValid(status))
+      return;
+    await this.refreshLicense();
+  }
+  async refreshLicense() {
+    var _a;
+    const key = this.settings.licenseKey.trim();
+    if (!key) {
+      if (this.settings.isPro || this.settings.licenseStatus) {
+        this.settings.isPro = false;
+        this.settings.licenseStatus = null;
+        await this.saveData(this.settings);
+      }
+      return null;
+    }
+    const previous = this.settings.licenseStatus;
+    const status = await validateLicense(key);
+    if (status.offline && previous) {
+      status.lastValidated = (_a = previous.lastValidated) != null ? _a : previous.valid ? previous.lastChecked : void 0;
+      status.customerEmail = previous.customerEmail;
+      status.expiresAt = previous.expiresAt;
+      status.instanceId = previous.instanceId;
+    }
+    this.settings.licenseStatus = status;
+    this.settings.isPro = status.valid;
+    await this.saveData(this.settings);
+    if (status.offline && !this.offlineNoticeShown) {
+      this.offlineNoticeShown = true;
+      const expiry = graceExpiryDate(status);
+      if (isPremiumActive(this.settings) && expiry) {
+        new import_obsidian14.Notice(`Arcadia Connect: license server unreachable. Premium features stay active until ${expiry.toLocaleDateString()}.`);
+      } else if (previous == null ? void 0 : previous.lastValidated) {
+        new import_obsidian14.Notice("Arcadia Connect: license server unreachable and the offline grace period has ended. Premium features are paused until the license can be revalidated.");
+      }
+    }
+    return status;
   }
   async activatePeopleView() {
     return this.activateView(VIEW_TYPE_PEOPLE);
@@ -2040,66 +2393,15 @@ var ArcadiaConnectPlugin = class extends import_obsidian11.Plugin {
     }
   }
   async createPersonNoteCommand() {
-    const name = await this.promptForName();
+    const name = await promptForPersonName(this.app);
     if (!name)
       return;
-    const file = await this.personManager.createPersonNote(name);
-    await this.app.workspace.openLinkText(file.path, "", false);
-  }
-  promptForName() {
-    return new Promise((resolve) => {
-      const modal = document.createElement("div");
-      modal.className = "arcadia-connect-name-modal";
-      const overlay = document.createElement("div");
-      overlay.className = "arcadia-connect-modal-overlay";
-      const content = document.createElement("div");
-      content.className = "arcadia-connect-modal-content";
-      const label = document.createElement("label");
-      label.textContent = "Person name:";
-      content.appendChild(label);
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "arcadia-connect-modal-input";
-      input.placeholder = "Full name";
-      content.appendChild(input);
-      const buttons = document.createElement("div");
-      buttons.className = "arcadia-connect-modal-buttons";
-      const cancelBtn = document.createElement("button");
-      cancelBtn.textContent = "Cancel";
-      cancelBtn.addEventListener("click", () => {
-        modal.remove();
-        resolve(null);
-      });
-      buttons.appendChild(cancelBtn);
-      const createBtn = document.createElement("button");
-      createBtn.textContent = "Create";
-      createBtn.className = "mod-cta";
-      createBtn.addEventListener("click", () => {
-        const value = input.value.trim();
-        modal.remove();
-        resolve(value || null);
-      });
-      buttons.appendChild(createBtn);
-      content.appendChild(buttons);
-      modal.appendChild(overlay);
-      modal.appendChild(content);
-      document.body.appendChild(modal);
-      overlay.addEventListener("click", () => {
-        modal.remove();
-        resolve(null);
-      });
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          const value = input.value.trim();
-          modal.remove();
-          resolve(value || null);
-        }
-        if (e.key === "Escape") {
-          modal.remove();
-          resolve(null);
-        }
-      });
-      input.focus();
-    });
+    try {
+      const file = await this.personManager.createPersonNote(name);
+      await this.app.workspace.openLinkText(file.path, "", false);
+    } catch (err) {
+      console.error("Arcadia Connect: could not create person note", err);
+      new import_obsidian14.Notice("Could not create the person note. Check the people folder setting.");
+    }
   }
 };

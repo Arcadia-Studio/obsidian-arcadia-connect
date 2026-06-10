@@ -223,45 +223,6 @@
 
 /* ----- Name Modal ----- */
 
-.arcadia-connect-name-modal {
-	position: fixed;
-	top: 0;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	z-index: var(--layer-modal);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-}
-
-.arcadia-connect-modal-overlay {
-	position: absolute;
-	top: 0;
-	left: 0;
-	right: 0;
-	bottom: 0;
-	background-color: var(--background-modifier-cover);
-}
-
-.arcadia-connect-modal-content {
-	position: relative;
-	background-color: var(--background-primary);
-	border: 1px solid var(--background-modifier-border);
-	border-radius: 8px;
-	padding: 20px 24px;
-	min-width: 300px;
-	max-width: 400px;
-	box-shadow: var(--shadow-l);
-}
-
-.arcadia-connect-modal-content label {
-	display: block;
-	margin-bottom: 8px;
-	font-weight: 500;
-	color: var(--text-normal);
-}
-
 .arcadia-connect-modal-input {
 	width: 100%;
 	padding: 8px 12px;
@@ -305,7 +266,7 @@
 }
 
 /* =============================================
-   CRM — Interaction Logger Modal
+   CRM: Interaction Logger Modal
    ============================================= */
 
 .arcadia-interaction-modal h2,
@@ -328,7 +289,7 @@
 }
 
 /* =============================================
-   CRM — People View Enhancements
+   CRM: People View Enhancements
    ============================================= */
 
 .arcadia-connect-person-dates {
@@ -737,4 +698,42 @@
 	border-radius: 6px;
 	margin-bottom: 12px;
 	font-size: var(--font-ui-small);
+}
+
+/* =============================================
+   Premium Locked State and License Status
+   ============================================= */
+
+.arcadia-locked {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+	padding: 32px 20px;
+	text-align: center;
+	max-width: 360px;
+	margin: 0 auto;
+}
+
+.arcadia-locked-title {
+	font-weight: 600;
+	font-size: var(--font-ui-medium);
+	color: var(--text-normal);
+}
+
+.arcadia-locked-text {
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+	line-height: 1.4;
+}
+
+.arcadia-locked button {
+	margin-top: 4px;
+}
+
+.arcadia-license-status {
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+	min-height: 1.4em;
+	margin: 4px 0 8px;
 }

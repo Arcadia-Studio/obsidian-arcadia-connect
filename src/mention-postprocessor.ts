@@ -69,10 +69,12 @@ export class MentionPostProcessor {
 		const text = textNode.textContent;
 		if (!text) return;
 
-		// Match @PersonName patterns (word boundary, not in email)
+		// Match @PersonName patterns (word boundary, not in email).
+		// A capture group is used instead of a lookbehind because lookbehind
+		// is unsupported on older iOS WebKit and would throw on mobile.
 		const escapedTrigger = trigger.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		const regex = new RegExp(
-			`(?:^|(?<=\\s|[([{,;:!?]))${escapedTrigger}([A-Z][a-zA-Z]*(?:\\s[A-Z][a-zA-Z]*)*)`,
+			`(^|[\\s([{,;:!?])${escapedTrigger}([A-Z][a-zA-Z]*(?:\\s[A-Z][a-zA-Z]*)*)`,
 			'g'
 		);
 
@@ -80,15 +82,26 @@ export class MentionPostProcessor {
 		let match: RegExpExecArray | null;
 
 		while ((match = regex.exec(text)) !== null) {
-			const name = match[1];
-			const person = this.personManager.getPersonByName(name);
-			if (person) {
-				matches.push({
-					index: match.index,
-					fullMatch: match[0],
-					name,
-				});
+			const prefixLength = match[1].length;
+
+			// The pattern may capture trailing capitalized words that are not
+			// part of the name; trim words until a known person matches.
+			let name = match[2];
+			while (name && !this.personManager.getPersonByName(name)) {
+				const cut = name.lastIndexOf(' ');
+				name = cut === -1 ? '' : name.slice(0, cut);
 			}
+			if (!name) continue;
+
+			const fullMatch = trigger + name;
+			matches.push({
+				index: match.index + prefixLength,
+				fullMatch,
+				name,
+			});
+			// Resume scanning right after the matched name so a following
+			// mention in the over-matched tail is not skipped
+			regex.lastIndex = match.index + prefixLength + fullMatch.length;
 		}
 
 		if (matches.length === 0) return;

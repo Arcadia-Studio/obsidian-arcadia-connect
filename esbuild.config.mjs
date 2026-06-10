@@ -1,6 +1,7 @@
 import esbuild from "esbuild";
 import process from "process";
 import builtins from "builtin-modules";
+import fs from "fs";
 
 const banner =
 `/*
@@ -39,6 +40,9 @@ const context = await esbuild.context({
 	treeShaking: true,
 	outfile: "main.js",
 });
+
+// Obsidian expects styles.css at the plugin root; keep it in sync with src/
+fs.copyFileSync("src/styles.css", "styles.css");
 
 if (prod) {
 	await context.rebuild();

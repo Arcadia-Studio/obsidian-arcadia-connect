@@ -85,6 +85,8 @@ export const VIEW_TYPE_PEOPLE = 'arcadia-connect-people';
 export const VIEW_TYPE_TIMELINE = 'arcadia-connect-timeline';
 export const VIEW_TYPE_PIPELINE = 'arcadia-connect-pipeline';
 
+export const PREMIUM_PURCHASE_URL = 'https://arcadia-studio.lemonsqueezy.com';
+
 export const PERSON_NOTE_TEMPLATE = `---
 file-role: crm-contact
 type: person

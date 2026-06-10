@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
 import { PersonManager } from './person-manager';
 import { PersonNote, InteractionType, INTERACTION_TYPES } from './types';
+import { localDateString } from './date-utils';
 
 export class InteractionLoggerModal extends Modal {
 	private personManager: PersonManager;
@@ -26,7 +27,7 @@ export class InteractionLoggerModal extends Modal {
 
 		contentEl.createEl('h2', { text: 'Log interaction' });
 
-		const today = new Date().toISOString().split('T')[0];
+		const today = localDateString();
 
 		let selectedPerson: PersonNote | null = this.preselectedPerson;
 		let selectedType: InteractionType = 'call';
@@ -42,7 +43,7 @@ export class InteractionLoggerModal extends Modal {
 				.setName('Person')
 				.setDesc('Who did you interact with?')
 				.addDropdown(dd => {
-					dd.addOption('', '— select a person —');
+					dd.addOption('', 'Select a person...');
 					for (const p of people.sort((a, b) => a.name.localeCompare(b.name))) {
 						dd.addOption(p.name, p.name);
 					}
@@ -125,6 +126,9 @@ export class InteractionLoggerModal extends Modal {
 					new Notice('Please add a summary.');
 					return;
 				}
+				if (!selectedDate) {
+					selectedDate = today;
+				}
 
 				try {
 					await this.personManager.logInteraction(
@@ -192,8 +196,8 @@ export class SetFollowUpModal extends Modal {
 				// Default to one week from today
 				const nextWeek = new Date();
 				nextWeek.setDate(nextWeek.getDate() + 7);
-				text.setValue(nextWeek.toISOString().split('T')[0]);
-				followUpDate = nextWeek.toISOString().split('T')[0];
+				followUpDate = localDateString(nextWeek);
+				text.setValue(followUpDate);
 				text.onChange(value => { followUpDate = value; });
 			});
 
@@ -218,13 +222,19 @@ export class SetFollowUpModal extends Modal {
 					return;
 				}
 
-				await this.app.fileManager.processFrontMatter(this.person.file, (fm) => {
-					fm['next-follow-up'] = followUpDate;
-					fm['follow-up-status'] = 'pending';
-					if (notes.trim()) {
-						fm['follow-up-note'] = notes.trim();
-					}
-				});
+				try {
+					await this.app.fileManager.processFrontMatter(this.person.file, (fm) => {
+						fm['next-follow-up'] = followUpDate;
+						fm['follow-up-status'] = 'pending';
+						if (notes.trim()) {
+							fm['follow-up-note'] = notes.trim();
+						}
+					});
+				} catch (err) {
+					console.error('Arcadia Connect: could not set follow-up', err);
+					new Notice('Could not update the contact note.');
+					return;
+				}
 
 				new Notice(`Follow-up set for ${this.person.name} on ${followUpDate}`);
 				this.close();

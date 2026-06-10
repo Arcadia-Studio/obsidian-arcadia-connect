@@ -1,6 +1,7 @@
 import { Notice } from 'obsidian';
 import { PersonManager } from './person-manager';
 import { PersonNote } from './types';
+import { localDateString } from './date-utils';
 
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // Check every hour
 
@@ -28,7 +29,7 @@ export class FollowUpEngine {
 	}
 
 	private check(): void {
-		const today = new Date().toISOString().split('T')[0];
+		const today = localDateString();
 
 		// Reset fired set on new day
 		if (today !== this.lastFiredDate) {

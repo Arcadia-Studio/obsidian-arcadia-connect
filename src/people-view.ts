@@ -1,9 +1,11 @@
-import { ItemView, WorkspaceLeaf } from 'obsidian';
+import { ItemView, WorkspaceLeaf, Notice } from 'obsidian';
 import { VIEW_TYPE_PEOPLE, PersonNote, DEAL_STAGE_LABELS } from './types';
 import { PersonManager } from './person-manager';
 import { MentionScanner } from './mention-scanner';
 import { ProfileCard } from './profile-card';
 import { InteractionLoggerModal, SetFollowUpModal } from './interaction-logger';
+import { promptForPersonName } from './name-modal';
+import { localDateString } from './date-utils';
 
 type SortMode = 'alpha' | 'recent' | 'relationship' | 'last-contact' | 'next-follow-up' | 'deal-stage';
 
@@ -131,7 +133,7 @@ export class PeopleView extends ItemView {
 
 		// Apply overdue filter
 		if (this.filterOverdue) {
-			const today = new Date().toISOString().split('T')[0];
+			const today = localDateString();
 			people = people.filter(p => {
 				if (!p.nextFollowUp) return false;
 				if (p.followUpStatus === 'done') return false;
@@ -153,7 +155,7 @@ export class PeopleView extends ItemView {
 			return;
 		}
 
-		const today = new Date().toISOString().split('T')[0];
+		const today = localDateString();
 
 		for (const person of people) {
 			const item = this.listEl.createDiv({ cls: 'arcadia-connect-person-item' });
@@ -298,80 +300,17 @@ export class PeopleView extends ItemView {
 	}
 
 	private async createNewPerson(): Promise<void> {
-		const name = await this.promptForName();
+		const name = await promptForPersonName(this.app);
 		if (!name) return;
 
-		const file = await this.personManager.createPersonNote(name);
-		await this.app.workspace.openLinkText(file.path, '', false);
+		try {
+			const file = await this.personManager.createPersonNote(name);
+			await this.app.workspace.openLinkText(file.path, '', false);
+		} catch (err) {
+			console.error('Arcadia Connect: could not create person note', err);
+			new Notice('Could not create the person note. Check the people folder setting.');
+		}
 		this.renderList();
-	}
-
-	private promptForName(): Promise<string | null> {
-		return new Promise((resolve) => {
-			const modal = document.createElement('div');
-			modal.className = 'arcadia-connect-name-modal';
-
-			const overlay = document.createElement('div');
-			overlay.className = 'arcadia-connect-modal-overlay';
-
-			const content = document.createElement('div');
-			content.className = 'arcadia-connect-modal-content';
-
-			const label = document.createElement('label');
-			label.textContent = 'Person name:';
-			content.appendChild(label);
-
-			const input = document.createElement('input');
-			input.type = 'text';
-			input.className = 'arcadia-connect-modal-input';
-			input.placeholder = 'Full name';
-			content.appendChild(input);
-
-			const buttons = document.createElement('div');
-			buttons.className = 'arcadia-connect-modal-buttons';
-
-			const cancelBtn = document.createElement('button');
-			cancelBtn.textContent = 'Cancel';
-			cancelBtn.addEventListener('click', () => {
-				modal.remove();
-				resolve(null);
-			});
-			buttons.appendChild(cancelBtn);
-
-			const createBtn = document.createElement('button');
-			createBtn.textContent = 'Create';
-			createBtn.className = 'mod-cta';
-			createBtn.addEventListener('click', () => {
-				const value = input.value.trim();
-				modal.remove();
-				resolve(value || null);
-			});
-			buttons.appendChild(createBtn);
-
-			content.appendChild(buttons);
-			modal.appendChild(overlay);
-			modal.appendChild(content);
-			document.body.appendChild(modal);
-
-			overlay.addEventListener('click', () => {
-				modal.remove();
-				resolve(null);
-			});
-
-			input.addEventListener('keydown', (e) => {
-				if (e.key === 'Enter') {
-					const value = input.value.trim();
-					modal.remove();
-					resolve(value || null);
-				}
-				if (e.key === 'Escape') {
-					modal.remove();
-					resolve(null);
-				}
-			});
-
-			input.focus();
-		});
 	}
 
 	async onClose(): Promise<void> {

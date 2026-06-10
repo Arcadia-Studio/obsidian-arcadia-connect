@@ -1,5 +1,16 @@
 import { App, TFile, TFolder, normalizePath, FrontMatterCache } from 'obsidian';
 import { PersonNote, PERSON_NOTE_TEMPLATE, DealStage } from './types';
+import { localDateString } from './date-utils';
+
+/**
+ * Strips characters that are invalid in file names or break wikilinks.
+ */
+export function sanitizePersonName(name: string): string {
+	return name
+		.replace(/[\\/:*?"<>|#^[\]]/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
 
 export class PersonManager {
 	private app: App;
@@ -21,16 +32,7 @@ export class PersonManager {
 
 	scanPeopleFolder(): void {
 		this.people.clear();
-		const folderPath = normalizePath(this.peopleFolder);
-		const folder = this.app.vault.getAbstractFileByPath(folderPath);
-
-		if (!folder || !(folder instanceof TFolder)) {
-			return;
-		}
-
-		const files = folder.children.filter(
-			(f): f is TFile => f instanceof TFile && f.extension === 'md'
-		);
+		const files = this.app.vault.getMarkdownFiles().filter(f => this.isInPeopleFolder(f));
 
 		for (const file of files) {
 			const person = this.parsePersonFile(file);
@@ -143,7 +145,7 @@ export class PersonManager {
 	}
 
 	getOverdueFollowUps(now: Date = new Date()): PersonNote[] {
-		const today = now.toISOString().split('T')[0];
+		const today = localDateString(now);
 		return this.getAllPeople().filter(p => {
 			if (!p.nextFollowUp) return false;
 			if (p.followUpStatus === 'done') return false;
@@ -152,7 +154,7 @@ export class PersonManager {
 	}
 
 	getDueToday(now: Date = new Date()): PersonNote[] {
-		const today = now.toISOString().split('T')[0];
+		const today = localDateString(now);
 		return this.getAllPeople().filter(p => {
 			if (!p.nextFollowUp) return false;
 			if (p.followUpStatus === 'done') return false;
@@ -181,49 +183,73 @@ export class PersonManager {
 			}
 		});
 
-		// Append interaction entry to note body
-		const content = await this.app.vault.read(person.file);
-		const interactionLine = `- ${date} — **${type}**: ${summary}`;
-
-		let updatedContent: string;
+		// Append interaction entry to note body atomically
+		const interactionLine = `- ${date} - **${type}**: ${summary}`;
 		const logHeader = '## Interaction Log';
-		if (content.includes(logHeader)) {
-			updatedContent = content.replace(
-				logHeader + '\n',
-				logHeader + '\n' + interactionLine + '\n'
-			);
-		} else {
-			updatedContent = content + '\n' + logHeader + '\n' + interactionLine + '\n';
-		}
 
-		await this.app.vault.modify(person.file, updatedContent);
+		await this.app.vault.process(person.file, (content) => {
+			if (content.includes(logHeader + '\n')) {
+				return content.replace(
+					logHeader + '\n',
+					logHeader + '\n' + interactionLine + '\n'
+				);
+			}
+			if (content.includes(logHeader)) {
+				// Header exists without a trailing newline (end of file)
+				return content.replace(logHeader, logHeader + '\n' + interactionLine);
+			}
+			return content + '\n' + logHeader + '\n' + interactionLine + '\n';
+		});
+
 		this.updatePerson(person.file);
 	}
 
 	async createPersonNote(name: string): Promise<TFile> {
-		const folderPath = normalizePath(this.peopleFolder);
-		const folder = this.app.vault.getAbstractFileByPath(folderPath);
-
-		if (!folder) {
-			await this.app.vault.createFolder(folderPath);
+		const cleanName = sanitizePersonName(name);
+		if (!cleanName) {
+			throw new Error('Person name contains no usable characters.');
 		}
 
-		const content = PERSON_NOTE_TEMPLATE.replace(/\{\{name\}\}/g, name);
-		const filePath = normalizePath(`${this.peopleFolder}/${name}.md`);
+		const folderPath = normalizePath(this.peopleFolder);
+		const useFolder = folderPath && folderPath !== '/';
 
+		if (useFolder) {
+			const folder = this.app.vault.getAbstractFileByPath(folderPath);
+			if (!folder) {
+				await this.app.vault.createFolder(folderPath);
+			} else if (!(folder instanceof TFolder)) {
+				throw new Error(`"${folderPath}" exists but is not a folder.`);
+			}
+		}
+
+		const filePath = normalizePath(
+			useFolder ? `${folderPath}/${cleanName}.md` : `${cleanName}.md`
+		);
+
+		// If the note already exists, reuse it instead of throwing
+		const existing = this.app.vault.getAbstractFileByPath(filePath);
+		if (existing instanceof TFile) {
+			this.updatePerson(existing);
+			return existing;
+		}
+
+		const content = PERSON_NOTE_TEMPLATE.replace(/\{\{name\}\}/g, cleanName);
 		const file = await this.app.vault.create(filePath, content);
 
 		const person: PersonNote = {
 			file,
-			name,
+			name: cleanName,
 			followUpStatus: 'pending',
 		};
-		this.people.set(name.toLowerCase(), person);
+		this.people.set(cleanName.toLowerCase(), person);
 
 		return file;
 	}
 
 	updatePerson(file: TFile): void {
+		// Drop any stale entry first (the name may have changed, or the
+		// frontmatter may no longer mark the file as a contact)
+		this.removePerson(file);
 		const person = this.parsePersonFile(file);
 		if (person) {
 			this.people.set(person.name.toLowerCase(), person);
@@ -241,6 +267,10 @@ export class PersonManager {
 
 	isInPeopleFolder(file: TFile): boolean {
 		const folderPath = normalizePath(this.peopleFolder);
-		return file.path.startsWith(folderPath);
+		if (!folderPath || folderPath === '/') {
+			return true;
+		}
+		// Trailing slash prevents "People" from matching "People-Archive/x.md"
+		return file.path.startsWith(folderPath + '/');
 	}
 }

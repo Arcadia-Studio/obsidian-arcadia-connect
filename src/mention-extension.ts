@@ -6,8 +6,15 @@ import {
 	autocompletion,
 	pickedCompletion,
 } from '@codemirror/autocomplete';
-import { PersonManager } from './person-manager';
+import { Notice } from 'obsidian';
+import { PersonManager, sanitizePersonName } from './person-manager';
 import { ArcadiaConnectSettings } from './types';
+
+function buildWikilink(peopleFolder: string, name: string, trigger: string): string {
+	const peoplePath = peopleFolder.replace(/\/+$/, '');
+	const target = peoplePath ? `${peoplePath}/${name}` : name;
+	return `[[${target}|${trigger}${name}]]`;
+}
 
 export function createMentionExtension(
 	personManager: PersonManager,
@@ -76,8 +83,7 @@ function mentionCompletionSource(
 		info: person.role || undefined,
 		type: 'text',
 		apply: (view: EditorView, completion: Completion, from: number, to: number) => {
-			const peoplePath = settings.peopleFolder.replace(/\/$/, '');
-			const wikilink = `[[${peoplePath}/${person.name}|${trigger}${person.name}]]`;
+			const wikilink = buildWikilink(settings.peopleFolder, person.name, trigger);
 			view.dispatch({
 				changes: { from, to, insert: wikilink },
 				annotations: pickedCompletion.of(completion),
@@ -95,15 +101,19 @@ function mentionCompletionSource(
 				type: 'text',
 				boost: -1,
 				apply: (view: EditorView, completion: Completion, from: number, to: number) => {
-					const peoplePath = settings.peopleFolder.replace(/\/$/, '');
-					const name = query.charAt(0).toUpperCase() + query.slice(1);
-					const wikilink = `[[${peoplePath}/${name}|${trigger}${name}]]`;
+					const capitalized = query.charAt(0).toUpperCase() + query.slice(1);
+					const name = sanitizePersonName(capitalized);
+					if (!name) return;
+					const wikilink = buildWikilink(settings.peopleFolder, name, trigger);
 					view.dispatch({
 						changes: { from, to, insert: wikilink },
 						annotations: pickedCompletion.of(completion),
 					});
 					// Create the person note asynchronously
-					void personManager.createPersonNote(name);
+					personManager.createPersonNote(name).catch((err) => {
+						console.error('Arcadia Connect: could not create person note', err);
+						new Notice(`Could not create a note for ${name}. Check the people folder setting.`);
+					});
 				},
 			});
 		}

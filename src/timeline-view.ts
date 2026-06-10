@@ -1,6 +1,7 @@
 import { ItemView, WorkspaceLeaf, TFile } from 'obsidian';
-import { VIEW_TYPE_TIMELINE } from './types';
+import { VIEW_TYPE_TIMELINE, PREMIUM_PURCHASE_URL } from './types';
 import { PersonManager } from './person-manager';
+import { localDateString } from './date-utils';
 
 export interface TimelineEntry {
 	date: string;
@@ -10,18 +11,21 @@ export interface TimelineEntry {
 	contactFile: TFile;
 }
 
-// Parses lines like: - 2026-03-30 — **📞 Call**: Summary text
-const INTERACTION_RE = /^- (\d{4}-\d{2}-\d{2}) — \*\*(.+?)\*\*: (.+)$/;
+// Parses lines like: - 2026-03-30 - **Call**: Summary text
+// The character class also accepts the em dash separator written by versions before 1.2.11.
+const INTERACTION_RE = new RegExp('^- (\\d{4}-\\d{2}-\\d{2}) [-\\u2014] \\*\\*(.+?)\\*\\*: (.+)$');
 
 export class TimelineView extends ItemView {
 	private personManager: PersonManager;
+	private isPremium: () => boolean;
 	private entries: TimelineEntry[] = [];
 	private filterContact = '';
 	private listEl: HTMLElement | null = null;
 
-	constructor(leaf: WorkspaceLeaf, personManager: PersonManager) {
+	constructor(leaf: WorkspaceLeaf, personManager: PersonManager, isPremium: () => boolean) {
 		super(leaf);
 		this.personManager = personManager;
+		this.isPremium = isPremium;
 	}
 
 	getViewType(): string { return VIEW_TYPE_TIMELINE; }
@@ -61,8 +65,32 @@ export class TimelineView extends ItemView {
 	}
 
 	async reload(): Promise<void> {
+		if (!this.listEl) return;
+
+		if (!this.isPremium()) {
+			this.renderLocked();
+			return;
+		}
+
+		this.listEl.empty();
+		this.listEl.createDiv({ cls: 'arcadia-timeline-empty', text: 'Loading interactions...' });
 		this.entries = await this.parseAllInteractions();
 		this.renderEntries();
+	}
+
+	private renderLocked(): void {
+		if (!this.listEl) return;
+		this.listEl.empty();
+		const locked = this.listEl.createDiv({ cls: 'arcadia-locked' });
+		locked.createDiv({ cls: 'arcadia-locked-title', text: 'Interaction timeline is a premium feature' });
+		locked.createDiv({
+			cls: 'arcadia-locked-text',
+			text: 'Enter a license key in the Arcadia Connect settings to unlock the timeline, or get a license below.',
+		});
+		const btn = locked.createEl('button', { text: 'Get premium', cls: 'mod-cta' });
+		btn.addEventListener('click', () => {
+			window.open(PREMIUM_PURCHASE_URL, '_blank');
+		});
 	}
 
 	private async parseAllInteractions(): Promise<TimelineEntry[]> {
@@ -118,10 +146,10 @@ export class TimelineView extends ItemView {
 		}
 
 		// Group by date bucket
-		const today = new Date().toISOString().split('T')[0];
-		const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-		const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0];
-		const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0];
+		const today = localDateString();
+		const yesterday = localDateString(new Date(Date.now() - 86400000));
+		const weekAgo = localDateString(new Date(Date.now() - 7 * 86400000));
+		const monthAgo = localDateString(new Date(Date.now() - 30 * 86400000));
 
 		const getBucket = (date: string): string => {
 			if (date === today) return 'Today';
