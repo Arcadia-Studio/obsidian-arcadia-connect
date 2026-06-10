@@ -108,7 +108,7 @@ var import_obsidian = require("obsidian");
 var LICENSE_CACHE_DURATION = 24 * 60 * 60 * 1e3;
 var OFFLINE_GRACE_PERIOD = 14 * 24 * 60 * 60 * 1e3;
 async function validateLicense(licenseKey, instanceName = "obsidian") {
-  var _a, _b;
+  var _a, _b, _c, _d, _e;
   let response;
   try {
     response = await (0, import_obsidian.requestUrl)({
@@ -136,15 +136,12 @@ async function validateLicense(licenseKey, instanceName = "obsidian") {
   }
   const transient = response.status >= 500 || response.status === 429 || data === null;
   if (!transient && (data == null ? void 0 : data.valid) === true) {
-    const instance = data.instance;
-    const meta = data.meta;
-    const licenseInfo = data.license_key;
     const now = Date.now();
     return {
       valid: true,
-      instanceId: instance == null ? void 0 : instance.id,
-      customerEmail: meta == null ? void 0 : meta.customer_email,
-      expiresAt: (_b = licenseInfo == null ? void 0 : licenseInfo.expires_at) != null ? _b : void 0,
+      instanceId: (_b = data.instance) == null ? void 0 : _b.id,
+      customerEmail: (_c = data.meta) == null ? void 0 : _c.customer_email,
+      expiresAt: (_e = (_d = data.license_key) == null ? void 0 : _d.expires_at) != null ? _e : void 0,
       lastChecked: now,
       lastValidated: now
     };
@@ -363,7 +360,7 @@ var PersonManager = class {
       lastContact: fm["last-contact"] ? String(fm["last-contact"]) : void 0,
       nextFollowUp: fm["next-follow-up"] ? String(fm["next-follow-up"]) : void 0,
       followUpStatus: (_a = fm["follow-up-status"]) != null ? _a : "pending",
-      dealStage: fm["deal-stage"] ? fm["deal-stage"] : void 0,
+      dealStage: fm["deal-stage"] || void 0,
       dealValue: fm["deal-value"] ? Number(fm["deal-value"]) : void 0
     };
   }
@@ -645,13 +642,13 @@ var MentionPostProcessor = class {
     this.profileCard = profileCard;
   }
   getProcessor() {
-    return (el, ctx) => {
+    return (el, _ctx) => {
       this.processElement(el);
     };
   }
   processElement(el) {
     const trigger = this.settings.triggerChar || "@";
-    const walker = document.createTreeWalker(
+    const walker = activeDocument.createTreeWalker(
       el,
       NodeFilter.SHOW_TEXT,
       {
@@ -711,18 +708,17 @@ var MentionPostProcessor = class {
     const parent = textNode.parentNode;
     if (!parent)
       return;
-    const fragment = document.createDocumentFragment();
+    const fragment = createFragment();
     let lastIndex = 0;
     for (const m of matches) {
       if (m.index > lastIndex) {
-        fragment.appendChild(
-          document.createTextNode(text.slice(lastIndex, m.index))
-        );
+        fragment.appendText(text.slice(lastIndex, m.index));
       }
-      const span = document.createElement("span");
-      span.className = "arcadia-connect-mention";
-      span.textContent = m.fullMatch;
-      span.setAttribute("data-person-name", m.name);
+      const span = fragment.createSpan({
+        cls: "arcadia-connect-mention",
+        text: m.fullMatch,
+        attr: { "data-person-name": m.name }
+      });
       span.addEventListener("click", (e) => {
         e.preventDefault();
         const person = this.personManager.getPersonByName(m.name);
@@ -731,7 +727,7 @@ var MentionPostProcessor = class {
         }
       });
       if (this.settings.showHoverCard) {
-        span.addEventListener("mouseenter", (e) => {
+        span.addEventListener("mouseenter", (_e) => {
           const person = this.personManager.getPersonByName(m.name);
           if (person) {
             this.profileCard.show(person, span);
@@ -741,11 +737,10 @@ var MentionPostProcessor = class {
           this.profileCard.scheduleHide();
         });
       }
-      fragment.appendChild(span);
       lastIndex = m.index + m.fullMatch.length;
     }
     if (lastIndex < text.length) {
-      fragment.appendChild(document.createTextNode(text.slice(lastIndex)));
+      fragment.appendText(text.slice(lastIndex));
     }
     parent.replaceChild(fragment, textNode);
   }
@@ -761,8 +756,7 @@ var ProfileCard = class {
   show(person, anchor) {
     this.cancelHide();
     this.hide();
-    const card = document.createElement("div");
-    card.className = "arcadia-connect-profile-card";
+    const card = activeDocument.body.createDiv({ cls: "arcadia-connect-profile-card" });
     const header = card.createDiv({ cls: "arcadia-connect-card-header" });
     const icon = header.createSpan({ cls: "arcadia-connect-card-icon" });
     icon.textContent = "\u{1F464}";
@@ -804,17 +798,16 @@ var ProfileCard = class {
       void this.app.workspace.openLinkText(person.file.path, "", false);
       this.hide();
     });
-    document.body.appendChild(card);
     this.cardEl = card;
     const anchorRect = anchor.getBoundingClientRect();
     const cardRect = card.getBoundingClientRect();
     let top = anchorRect.bottom + 4;
     let left = anchorRect.left;
-    if (top + cardRect.height > window.innerHeight) {
+    if (top + cardRect.height > activeWindow.innerHeight) {
       top = anchorRect.top - cardRect.height - 4;
     }
-    if (left + cardRect.width > window.innerWidth) {
-      left = window.innerWidth - cardRect.width - 8;
+    if (left + cardRect.width > activeWindow.innerWidth) {
+      left = activeWindow.innerWidth - cardRect.width - 8;
     }
     if (left < 0)
       left = 8;
@@ -829,13 +822,13 @@ var ProfileCard = class {
   }
   scheduleHide() {
     this.cancelHide();
-    this.hideTimeout = setTimeout(() => {
+    this.hideTimeout = activeWindow.setTimeout(() => {
       this.hide();
     }, 300);
   }
   cancelHide() {
     if (this.hideTimeout) {
-      clearTimeout(this.hideTimeout);
+      activeWindow.clearTimeout(this.hideTimeout);
       this.hideTimeout = null;
     }
   }
@@ -2276,7 +2269,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
     this.registerEvent(
       this.app.vault.on("create", (file) => {
         if (file instanceof import_obsidian14.TFile && this.personManager.isInPeopleFolder(file)) {
-          window.setTimeout(() => {
+          activeWindow.setTimeout(() => {
             this.personManager.updatePerson(file);
             this.refreshPeopleView();
           }, 500);
@@ -2286,7 +2279,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
     this.registerEvent(
       this.app.vault.on("rename", (file) => {
         if (file instanceof import_obsidian14.TFile) {
-          window.setTimeout(() => {
+          activeWindow.setTimeout(() => {
             this.personManager.scanPeopleFolder();
             this.mentionScanner.buildIndex();
             this.refreshPeopleView();

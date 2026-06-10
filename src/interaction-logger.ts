@@ -1,6 +1,6 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
 import { PersonManager } from './person-manager';
-import { PersonNote, InteractionType, INTERACTION_TYPES } from './types';
+import { PersonNote, PersonFrontmatter, InteractionType, INTERACTION_TYPES } from './types';
 import { localDateString } from './date-utils';
 
 export class InteractionLoggerModal extends Modal {
@@ -140,7 +140,7 @@ export class InteractionLoggerModal extends Modal {
 
 					// Set next follow-up if provided
 					if (nextFollowUp) {
-						await this.app.fileManager.processFrontMatter(selectedPerson.file, (fm) => {
+						await this.app.fileManager.processFrontMatter(selectedPerson.file, (fm: PersonFrontmatter) => {
 							fm['next-follow-up'] = nextFollowUp;
 							fm['follow-up-status'] = 'pending';
 						});
@@ -223,7 +223,7 @@ export class SetFollowUpModal extends Modal {
 				}
 
 				try {
-					await this.app.fileManager.processFrontMatter(this.person.file, (fm) => {
+					await this.app.fileManager.processFrontMatter(this.person.file, (fm: PersonFrontmatter) => {
 						fm['next-follow-up'] = followUpDate;
 						fm['follow-up-status'] = 'pending';
 						if (notes.trim()) {

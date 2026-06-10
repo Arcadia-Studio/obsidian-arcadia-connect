@@ -198,7 +198,7 @@ export default class ArcadiaConnectPlugin extends Plugin {
 			this.app.vault.on('create', (file) => {
 				if (file instanceof TFile && this.personManager.isInPeopleFolder(file)) {
 					// Wait for metadata cache to populate
-					window.setTimeout(() => {
+					activeWindow.setTimeout(() => {
 						this.personManager.updatePerson(file);
 						this.refreshPeopleView();
 					}, 500);
@@ -210,7 +210,7 @@ export default class ArcadiaConnectPlugin extends Plugin {
 			this.app.vault.on('rename', (file) => {
 				if (file instanceof TFile) {
 					// Re-scan after rename
-					window.setTimeout(() => {
+					activeWindow.setTimeout(() => {
 						this.personManager.scanPeopleFolder();
 						this.mentionScanner.buildIndex();
 						this.refreshPeopleView();

@@ -65,6 +65,30 @@ export interface PersonNote {
 	notes?: string;
 }
 
+/**
+ * YAML frontmatter shape for Arcadia Connect contact notes.
+ * Types both metadata cache reads and processFrontMatter callbacks.
+ */
+export interface PersonFrontmatter {
+	type?: string;
+	'file-role'?: string;
+	name?: string;
+	email?: string;
+	phone?: string;
+	organization?: string;
+	role?: string;
+	birthday?: string;
+	'relationship-type'?: string;
+	tags?: unknown;
+	photo?: string;
+	'last-contact'?: string;
+	'next-follow-up'?: string;
+	'follow-up-status'?: 'pending' | 'done' | 'snoozed';
+	'follow-up-note'?: string;
+	'deal-stage'?: DealStage | '';
+	'deal-value'?: number | string;
+}
+
 export interface InteractionEntry {
 	date: string;          // ISO date YYYY-MM-DD
 	type: InteractionType;

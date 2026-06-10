@@ -4,7 +4,7 @@ import { PersonNote } from './types';
 export class ProfileCard {
 	private app: App;
 	private cardEl: HTMLElement | null = null;
-	private hideTimeout: ReturnType<typeof setTimeout> | null = null;
+	private hideTimeout: number | null = null;
 
 	constructor(app: App) {
 		this.app = app;
@@ -14,8 +14,7 @@ export class ProfileCard {
 		this.cancelHide();
 		this.hide();
 
-		const card = document.createElement('div');
-		card.className = 'arcadia-connect-profile-card';
+		const card = activeDocument.body.createDiv({ cls: 'arcadia-connect-profile-card' });
 
 		// Header with name
 		const header = card.createDiv({ cls: 'arcadia-connect-card-header' });
@@ -70,7 +69,6 @@ export class ProfileCard {
 		});
 
 		// Position near anchor
-		document.body.appendChild(card);
 		this.cardEl = card;
 
 		const anchorRect = anchor.getBoundingClientRect();
@@ -80,11 +78,11 @@ export class ProfileCard {
 		let left = anchorRect.left;
 
 		// Keep card within viewport
-		if (top + cardRect.height > window.innerHeight) {
+		if (top + cardRect.height > activeWindow.innerHeight) {
 			top = anchorRect.top - cardRect.height - 4;
 		}
-		if (left + cardRect.width > window.innerWidth) {
-			left = window.innerWidth - cardRect.width - 8;
+		if (left + cardRect.width > activeWindow.innerWidth) {
+			left = activeWindow.innerWidth - cardRect.width - 8;
 		}
 		if (left < 0) left = 8;
 
@@ -102,14 +100,14 @@ export class ProfileCard {
 
 	scheduleHide(): void {
 		this.cancelHide();
-		this.hideTimeout = setTimeout(() => {
+		this.hideTimeout = activeWindow.setTimeout(() => {
 			this.hide();
 		}, 300);
 	}
 
 	private cancelHide(): void {
 		if (this.hideTimeout) {
-			clearTimeout(this.hideTimeout);
+			activeWindow.clearTimeout(this.hideTimeout);
 			this.hideTimeout = null;
 		}
 	}

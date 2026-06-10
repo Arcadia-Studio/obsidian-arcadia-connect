@@ -1,5 +1,5 @@
 import { ItemView, WorkspaceLeaf, Notice } from 'obsidian';
-import { VIEW_TYPE_PIPELINE, PersonNote, DealStage, DEAL_STAGE_LABELS, DEAL_STAGE_ORDER, PREMIUM_PURCHASE_URL } from './types';
+import { VIEW_TYPE_PIPELINE, PersonNote, PersonFrontmatter, DealStage, DEAL_STAGE_LABELS, DEAL_STAGE_ORDER, PREMIUM_PURCHASE_URL } from './types';
 import { PersonManager } from './person-manager';
 import { InteractionLoggerModal } from './interaction-logger';
 import { localDateString } from './date-utils';
@@ -153,7 +153,7 @@ export class PipelineView extends ItemView {
 						const newStage = moveSelect.value as DealStage;
 						if (!newStage) return;
 						try {
-							await this.app.fileManager.processFrontMatter(person.file, (fm) => {
+							await this.app.fileManager.processFrontMatter(person.file, (fm: PersonFrontmatter) => {
 								fm['deal-stage'] = newStage;
 							});
 						} catch (err) {

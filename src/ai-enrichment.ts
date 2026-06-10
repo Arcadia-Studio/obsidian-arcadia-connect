@@ -5,10 +5,33 @@ import { localDateString } from './date-utils';
 
 const MAX_INTERACTION_LINES = 20;
 
+/** Error body shape shared by the Anthropic and OpenAI APIs. */
+interface ProviderErrorBody {
+	error?: { message?: string };
+}
+
+/** Minimal shape of the Anthropic Messages API response. */
+interface AnthropicMessageResponse {
+	content?: { text?: string }[];
+}
+
+/** Minimal shape of the OpenAI Chat Completions API response. */
+interface OpenAIChatResponse {
+	choices?: { message?: { content?: string } }[];
+}
+
+/** JSON payload the AI is asked to return for a follow-up suggestion. */
+interface SuggestionPayload {
+	action?: string;
+	reasoning?: string;
+	suggested_message?: string;
+	suggestedMessage?: string;
+}
+
 function apiErrorMessage(provider: string, response: RequestUrlResponse): string {
 	let detail = '';
 	try {
-		const body = response.json;
+		const body = response.json as ProviderErrorBody | null;
 		detail = body?.error?.message ?? '';
 	} catch {
 		// Body was not JSON; leave detail empty
@@ -64,7 +87,7 @@ async function callAnthropic(apiKey: string, prompt: string): Promise<string> {
 		throw new Error(apiErrorMessage('Anthropic', response));
 	}
 
-	const data = response.json;
+	const data = response.json as AnthropicMessageResponse;
 	return data.content?.[0]?.text ?? '';
 }
 
@@ -93,7 +116,7 @@ async function callOpenAI(apiKey: string, model: string, prompt: string): Promis
 		throw new Error(apiErrorMessage('OpenAI', response));
 	}
 
-	const data = response.json;
+	const data = response.json as OpenAIChatResponse;
 	return data.choices?.[0]?.message?.content ?? '';
 }
 
@@ -103,7 +126,7 @@ function parseAISuggestion(raw: string): AISuggestion {
 		raw.match(/\{[\s\S]*"action"[\s\S]*\}/);
 	if (jsonMatch) {
 		try {
-			const parsed = JSON.parse(jsonMatch[1] ?? jsonMatch[0]);
+			const parsed = JSON.parse(jsonMatch[1] ?? jsonMatch[0]) as SuggestionPayload;
 			return {
 				action: parsed.action ?? raw,
 				reasoning: parsed.reasoning ?? '',

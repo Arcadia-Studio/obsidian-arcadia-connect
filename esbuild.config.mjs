@@ -1,7 +1,18 @@
 import esbuild from "esbuild";
 import process from "process";
-import builtins from "builtin-modules";
 import fs from "fs";
+
+// Node builtins kept external from the bundle (replaces the
+// "builtin-modules" package). The "node:" prefixed forms are
+// covered by the wildcard entry below.
+const nodeBuiltins = [
+	"assert", "buffer", "child_process", "cluster", "console", "constants",
+	"crypto", "dgram", "dns", "domain", "events", "fs", "http", "http2",
+	"https", "inspector", "module", "net", "os", "path", "perf_hooks",
+	"process", "punycode", "querystring", "readline", "repl", "stream",
+	"string_decoder", "timers", "tls", "tty", "url", "util", "v8", "vm",
+	"worker_threads", "zlib",
+];
 
 const banner =
 `/*
@@ -32,7 +43,8 @@ const context = await esbuild.context({
 		"@lezer/common",
 		"@lezer/highlight",
 		"@lezer/lr",
-		...builtins],
+		"node:*",
+		...nodeBuiltins],
 	format: "cjs",
 	target: "es2018",
 	logLevel: "info",

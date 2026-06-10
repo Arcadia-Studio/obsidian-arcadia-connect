@@ -22,7 +22,7 @@ export class MentionPostProcessor {
 	}
 
 	getProcessor() {
-		return (el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
+		return (el: HTMLElement, _ctx: MarkdownPostProcessorContext) => {
 			this.processElement(el);
 		};
 	}
@@ -31,7 +31,7 @@ export class MentionPostProcessor {
 		const trigger = this.settings.triggerChar || '@';
 
 		// Find text nodes containing @mentions that aren't already inside links
-		const walker = document.createTreeWalker(
+		const walker = activeDocument.createTreeWalker(
 			el,
 			NodeFilter.SHOW_TEXT,
 			{
@@ -109,22 +109,21 @@ export class MentionPostProcessor {
 		const parent = textNode.parentNode;
 		if (!parent) return;
 
-		const fragment = document.createDocumentFragment();
+		const fragment = createFragment();
 		let lastIndex = 0;
 
 		for (const m of matches) {
 			// Text before this match
 			if (m.index > lastIndex) {
-				fragment.appendChild(
-					document.createTextNode(text.slice(lastIndex, m.index))
-				);
+				fragment.appendText(text.slice(lastIndex, m.index));
 			}
 
 			// Create the styled mention span
-			const span = document.createElement('span');
-			span.className = 'arcadia-connect-mention';
-			span.textContent = m.fullMatch;
-			span.setAttribute('data-person-name', m.name);
+			const span = fragment.createSpan({
+				cls: 'arcadia-connect-mention',
+				text: m.fullMatch,
+				attr: { 'data-person-name': m.name },
+			});
 
 			// Click to navigate
 			span.addEventListener('click', (e) => {
@@ -137,7 +136,7 @@ export class MentionPostProcessor {
 
 			// Hover to show profile card
 			if (this.settings.showHoverCard) {
-				span.addEventListener('mouseenter', (e) => {
+				span.addEventListener('mouseenter', (_e) => {
 					const person = this.personManager.getPersonByName(m.name);
 					if (person) {
 						this.profileCard.show(person, span);
@@ -149,13 +148,12 @@ export class MentionPostProcessor {
 				});
 			}
 
-			fragment.appendChild(span);
 			lastIndex = m.index + m.fullMatch.length;
 		}
 
 		// Remaining text
 		if (lastIndex < text.length) {
-			fragment.appendChild(document.createTextNode(text.slice(lastIndex)));
+			fragment.appendText(text.slice(lastIndex));
 		}
 
 		parent.replaceChild(fragment, textNode);

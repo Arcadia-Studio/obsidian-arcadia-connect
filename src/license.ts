@@ -21,6 +21,15 @@ export interface LicenseStatus {
 export const LICENSE_CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
 export const OFFLINE_GRACE_PERIOD = 14 * 24 * 60 * 60 * 1000; // 14 days
 
+/** Minimal shape of the Lemon Squeezy POST /v1/licenses/validate response. */
+interface LemonSqueezyValidateResponse {
+	valid?: boolean;
+	error?: string | null;
+	license_key?: { expires_at?: string | null };
+	instance?: { id?: string } | null;
+	meta?: { customer_email?: string };
+}
+
 /**
  * Validates a license key against the Lemon Squeezy public API.
  * Network failure is reported as `offline: true` so callers can apply
@@ -49,9 +58,9 @@ export async function validateLicense(licenseKey: string, instanceName = 'obsidi
 		};
 	}
 
-	let data: Record<string, unknown> | null = null;
+	let data: LemonSqueezyValidateResponse | null = null;
 	try {
-		data = response.json ?? null;
+		data = (response.json as LemonSqueezyValidateResponse | null) ?? null;
 	} catch {
 		// Non-JSON body (gateway or proxy error page); treated as transient below
 	}
@@ -61,15 +70,12 @@ export async function validateLicense(licenseKey: string, instanceName = 'obsidi
 	const transient = response.status >= 500 || response.status === 429 || data === null;
 
 	if (!transient && data?.valid === true) {
-		const instance = data.instance as { id?: string } | undefined;
-		const meta = data.meta as { customer_email?: string } | undefined;
-		const licenseInfo = data.license_key as { expires_at?: string } | undefined;
 		const now = Date.now();
 		return {
 			valid: true,
-			instanceId: instance?.id,
-			customerEmail: meta?.customer_email,
-			expiresAt: licenseInfo?.expires_at ?? undefined,
+			instanceId: data.instance?.id,
+			customerEmail: data.meta?.customer_email,
+			expiresAt: data.license_key?.expires_at ?? undefined,
 			lastChecked: now,
 			lastValidated: now,
 		};

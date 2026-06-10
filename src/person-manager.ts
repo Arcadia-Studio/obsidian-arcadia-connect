@@ -1,5 +1,5 @@
-import { App, TFile, TFolder, normalizePath, FrontMatterCache } from 'obsidian';
-import { PersonNote, PERSON_NOTE_TEMPLATE, DealStage } from './types';
+import { App, TFile, TFolder, normalizePath } from 'obsidian';
+import { PersonNote, PersonFrontmatter, PERSON_NOTE_TEMPLATE } from './types';
 import { localDateString } from './date-utils';
 
 /**
@@ -48,7 +48,7 @@ export class PersonManager {
 			return null;
 		}
 
-		const fm: FrontMatterCache = cache.frontmatter;
+		const fm = cache.frontmatter as PersonFrontmatter;
 
 		// Accept both old (type: person) and new (file-role: crm-contact) formats
 		if (fm.type !== 'person' && fm['file-role'] !== 'crm-contact') {
@@ -74,8 +74,8 @@ export class PersonManager {
 			// CRM fields
 			lastContact: fm['last-contact'] ? String(fm['last-contact']) : undefined,
 			nextFollowUp: fm['next-follow-up'] ? String(fm['next-follow-up']) : undefined,
-			followUpStatus: fm['follow-up-status'] as PersonNote['followUpStatus'] ?? 'pending',
-			dealStage: fm['deal-stage'] ? (fm['deal-stage'] as DealStage) : undefined,
+			followUpStatus: fm['follow-up-status'] ?? 'pending',
+			dealStage: fm['deal-stage'] || undefined,
 			dealValue: fm['deal-value'] ? Number(fm['deal-value']) : undefined,
 		};
 	}
@@ -163,7 +163,7 @@ export class PersonManager {
 	}
 
 	async updateFollowUpStatus(file: TFile, status: PersonNote['followUpStatus']): Promise<void> {
-		await this.app.fileManager.processFrontMatter(file, (fm) => {
+		await this.app.fileManager.processFrontMatter(file, (fm: PersonFrontmatter) => {
 			fm['follow-up-status'] = status;
 		});
 	}
@@ -175,7 +175,7 @@ export class PersonManager {
 		date: string
 	): Promise<void> {
 		// Update last-contact in frontmatter
-		await this.app.fileManager.processFrontMatter(person.file, (fm) => {
+		await this.app.fileManager.processFrontMatter(person.file, (fm: PersonFrontmatter) => {
 			fm['last-contact'] = date;
 			// Mark follow-up done if it was pending and the due date has passed
 			if (fm['follow-up-status'] === 'pending' && fm['next-follow-up'] && fm['next-follow-up'] <= date) {
