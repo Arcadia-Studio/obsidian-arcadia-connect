@@ -20,7 +20,7 @@ This file contains the entry to add to `community-plugins.json` in the
 
 The plugin must have:
 - [x] `manifest.json` at repo root
-- [x] A release tagged `v{version}` with `main.js`, `manifest.json`, `styles.css` attached
+- [x] A release tagged with the bare version (for example `1.2.14`, no `v` prefix) with `main.js`, `manifest.json`, `styles.css` attached
 - [x] README with description and usage instructions
 - [x] No `main.js` hardcoded in the repo root required (release assets serve as the source)
 

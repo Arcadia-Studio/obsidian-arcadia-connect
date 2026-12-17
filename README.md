@@ -2,8 +2,8 @@
 
 A personal CRM inside Obsidian. Arcadia Connect links the people you know to the notes you already write: type `@` to mention a contact anywhere in your vault, keep structured person notes with interaction history, and see follow-ups before they slip. Premium adds a deal pipeline board, a cross-contact interaction timeline, and AI follow-up suggestions powered by your own API key. Your data never leaves your vault.
 
-![Version](https://img.shields.io/badge/version-1.2.11-blue)
-![Obsidian](https://img.shields.io/badge/Obsidian-1.1.9+-purple)
+![Version](https://img.shields.io/badge/version-1.2.14-blue)
+![Obsidian](https://img.shields.io/badge/Obsidian-1.7.2+-purple)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ![Arcadia Connect plugin screenshot](docs/screenshot.png)
@@ -131,7 +131,7 @@ Questions, bug reports, and feature requests: open an issue on [GitHub](https://
 ```bash
 git clone https://github.com/Arcadia-Studio/obsidian-arcadia-connect.git
 cd obsidian-arcadia-connect
-npm install --legacy-peer-deps
+npm ci
 npm run dev        # watch mode
 npm run build      # typecheck + production build
 ```

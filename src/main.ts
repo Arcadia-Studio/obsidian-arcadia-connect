@@ -1,4 +1,4 @@
-import { Plugin, WorkspaceLeaf, TFile, Notice } from 'obsidian';
+import { Plugin, WorkspaceLeaf, TFile, Notice, debounce } from 'obsidian';
 import { ArcadiaConnectSettings, DEFAULT_SETTINGS, VIEW_TYPE_PEOPLE, VIEW_TYPE_TIMELINE, VIEW_TYPE_PIPELINE } from './types';
 import { ArcadiaConnectSettingTab } from './settings';
 import { PersonManager } from './person-manager';
@@ -26,6 +26,21 @@ export default class ArcadiaConnectPlugin extends Plugin {
 	followUpEngine!: FollowUpEngine;
 	private mentionPostProcessor!: MentionPostProcessor;
 	private offlineNoticeShown = false;
+	/** People folder the indexes were last built for; used to skip needless rescans. */
+	private indexedPeopleFolder = '';
+
+	/**
+	 * Re-renders open people panels. Debounced because metadata change
+	 * events fire for every save of every note in the vault.
+	 */
+	private readonly refreshPeopleView = debounce(() => this.renderPeopleViews(), 250, true);
+
+	/**
+	 * Rebuilds the people and mention indexes. Debounced so a bulk rename,
+	 * a sync burst, or typing in the people folder setting triggers one
+	 * rescan instead of one per event or keystroke.
+	 */
+	private readonly scheduleRescan = debounce(() => this.rescanAll(), 500, true);
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -162,8 +177,28 @@ export default class ArcadiaConnectPlugin extends Plugin {
 		this.app.workspace.onLayoutReady(() => {
 			this.personManager.initialize();
 			this.mentionScanner.buildIndex();
+			this.indexedPeopleFolder = this.settings.peopleFolder;
 			this.followUpEngine.start();
 			void this.refreshLicenseIfStale();
+
+			// Registered after layout ready: the vault fires 'create' for every
+			// existing file while it loads, which would queue needless rescans.
+			this.registerEvent(
+				this.app.vault.on('create', (file) => {
+					if (file instanceof TFile && this.personManager.isInPeopleFolder(file)) {
+						// Rescan once the metadata cache has indexed the new note
+						this.scheduleRescan();
+					}
+				})
+			);
+
+			this.registerEvent(
+				this.app.vault.on('rename', (file) => {
+					if (file instanceof TFile) {
+						this.scheduleRescan();
+					}
+				})
+			);
 		});
 
 		// Periodically revalidate the license while Obsidian stays open
@@ -193,34 +228,11 @@ export default class ArcadiaConnectPlugin extends Plugin {
 				}
 			})
 		);
-
-		this.registerEvent(
-			this.app.vault.on('create', (file) => {
-				if (file instanceof TFile && this.personManager.isInPeopleFolder(file)) {
-					// Wait for metadata cache to populate
-					window.setTimeout(() => {
-						this.personManager.updatePerson(file);
-						this.refreshPeopleView();
-					}, 500);
-				}
-			})
-		);
-
-		this.registerEvent(
-			this.app.vault.on('rename', (file) => {
-				if (file instanceof TFile) {
-					// Re-scan after rename
-					window.setTimeout(() => {
-						this.personManager.scanPeopleFolder();
-						this.mentionScanner.buildIndex();
-						this.refreshPeopleView();
-					}, 500);
-				}
-			})
-		);
 	}
 
 	onunload(): void {
+		this.refreshPeopleView.cancel();
+		this.scheduleRescan.cancel();
 		this.followUpEngine.stop();
 		this.profileCard.destroy();
 	}
@@ -232,14 +244,20 @@ export default class ArcadiaConnectPlugin extends Plugin {
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 
-		// Update folder paths in services
+		// Only a change of people folder invalidates the indexes; other
+		// settings (license key, API keys, toggles) are read live.
+		if (this.settings.peopleFolder !== this.indexedPeopleFolder) {
+			this.scheduleRescan();
+		}
+	}
+
+	private rescanAll(): void {
 		this.personManager.setPeopleFolder(this.settings.peopleFolder);
 		this.mentionScanner.setPeopleFolder(this.settings.peopleFolder);
-
-		// Re-scan with new settings
 		this.personManager.scanPeopleFolder();
 		this.mentionScanner.buildIndex();
-		this.refreshPeopleView();
+		this.indexedPeopleFolder = this.settings.peopleFolder;
+		this.renderPeopleViews();
 	}
 
 	/**
@@ -323,7 +341,7 @@ export default class ArcadiaConnectPlugin extends Plugin {
 		}
 	}
 
-	private refreshPeopleView(): void {
+	private renderPeopleViews(): void {
 		const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_PEOPLE);
 		for (const leaf of leaves) {
 			const view = leaf.view;

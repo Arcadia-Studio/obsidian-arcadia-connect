@@ -183,8 +183,11 @@ export class PersonManager {
 			}
 		});
 
-		// Append interaction entry to note body atomically
-		const interactionLine = `- ${date} - **${type}**: ${summary}`;
+		// Append interaction entry to note body atomically. The summary is
+		// collapsed to one line so a multi-line entry stays a single list
+		// item that the timeline and AI history can parse.
+		const oneLineSummary = summary.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+		const interactionLine = `- ${date} - **${type}**: ${oneLineSummary}`;
 		const logHeader = '## Interaction Log';
 
 		await this.app.vault.process(person.file, (content) => {

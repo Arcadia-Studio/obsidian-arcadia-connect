@@ -86,8 +86,7 @@ export class ProfileCard {
 		}
 		if (left < 0) left = 8;
 
-		card.style.top = `${top}px`;
-		card.style.left = `${left}px`;
+		card.setCssStyles({ top: `${top}px`, left: `${left}px` });
 
 		// Keep card visible while hovering over it
 		card.addEventListener('mouseenter', () => {

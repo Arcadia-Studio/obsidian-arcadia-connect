@@ -1,5 +1,5 @@
 import { ItemView, WorkspaceLeaf, Notice } from 'obsidian';
-import { VIEW_TYPE_PEOPLE, PersonNote, DEAL_STAGE_LABELS } from './types';
+import { VIEW_TYPE_PEOPLE, PersonNote, DEAL_STAGE_LABELS, DEAL_STAGE_ORDER } from './types';
 import { PersonManager } from './person-manager';
 import { MentionScanner } from './mention-scanner';
 import { ProfileCard } from './profile-card';
@@ -278,10 +278,14 @@ export class PeopleView extends ItemView {
 				});
 
 			case 'deal-stage': {
-				const stageOrder = ['lead', 'prospect', 'proposal', 'negotiation', 'closed-won', 'closed-lost', 'nurture'];
+				// Unknown or missing stages sort after every known stage
+				const rank = (p: PersonNote): number => {
+					const i = p.dealStage ? DEAL_STAGE_ORDER.indexOf(p.dealStage) : -1;
+					return i === -1 ? DEAL_STAGE_ORDER.length : i;
+				};
 				return [...people].sort((a, b) => {
-					const ia = a.dealStage ? stageOrder.indexOf(a.dealStage) : stageOrder.length;
-					const ib = b.dealStage ? stageOrder.indexOf(b.dealStage) : stageOrder.length;
+					const ia = rank(a);
+					const ib = rank(b);
 					return ia !== ib ? ia - ib : a.name.localeCompare(b.name);
 				});
 			}
