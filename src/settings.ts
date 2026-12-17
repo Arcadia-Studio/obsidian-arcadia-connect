@@ -29,13 +29,18 @@ export class ArcadiaConnectSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('Trigger character')
 			.setDesc('Character that triggers the @-mention autocomplete.')
-			.addText(text => text
-				.setPlaceholder('@')
-				.setValue(this.plugin.settings.triggerChar)
-				.onChange(async (value) => {
-					this.plugin.settings.triggerChar = value || '@';
-					await this.plugin.saveSettings();
-				}));
+			.addText(text => {
+				// The editor autocomplete matches a single character, so a
+				// longer value would silently disable mentions
+				text.inputEl.maxLength = 1;
+				text
+					.setPlaceholder('@')
+					.setValue(this.plugin.settings.triggerChar)
+					.onChange(async (value) => {
+						this.plugin.settings.triggerChar = value.trim().charAt(0) || '@';
+						await this.plugin.saveSettings();
+					});
+			});
 
 		new Setting(containerEl)
 			.setName('Show hover card')

@@ -56,10 +56,11 @@ export class PipelineView extends ItemView {
 		for (const stage of DEAL_STAGE_ORDER) {
 			byStage.set(stage, []);
 		}
-		// Contacts with no stage go to 'lead'
+		// Contacts with no stage, or a stage the board does not know (a typo
+		// in frontmatter), go to 'lead' instead of disappearing from the board
 		for (const person of people) {
 			const stage = person.dealStage ?? 'lead';
-			const bucket = byStage.get(stage);
+			const bucket = byStage.get(stage) ?? byStage.get('lead');
 			if (bucket) bucket.push(person);
 		}
 

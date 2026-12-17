@@ -6,13 +6,15 @@ import {
 	autocompletion,
 	pickedCompletion,
 } from '@codemirror/autocomplete';
-import { Notice } from 'obsidian';
+import { Notice, normalizePath } from 'obsidian';
 import { PersonManager, sanitizePersonName } from './person-manager';
 import { ArcadiaConnectSettings } from './types';
 
 function buildWikilink(peopleFolder: string, name: string, trigger: string): string {
-	const peoplePath = peopleFolder.replace(/\/+$/, '');
-	const target = peoplePath ? `${peoplePath}/${name}` : name;
+	// Normalize the same way PersonManager does when it creates the note,
+	// so the link always points at the file that gets created
+	const peoplePath = normalizePath(peopleFolder);
+	const target = peoplePath && peoplePath !== '/' ? `${peoplePath}/${name}` : name;
 	return `[[${target}|${trigger}${name}]]`;
 }
 

@@ -99,7 +99,7 @@ export class TimelineView extends ItemView {
 
 		for (const person of people) {
 			try {
-				const content = await this.app.vault.read(person.file);
+				const content = await this.app.vault.cachedRead(person.file);
 				const logStart = content.indexOf('## Interaction Log');
 				if (logStart === -1) continue;
 

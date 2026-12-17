@@ -219,7 +219,7 @@ export class AISuggestionModal extends Modal {
 		const loadingEl = contentEl.createDiv({ cls: 'arcadia-ai-loading', text: 'Analyzing interaction history...' });
 
 		try {
-			const content = await this.app.vault.read(this.person.file);
+			const content = await this.app.vault.cachedRead(this.person.file);
 			const suggestion = await getSuggestedFollowUp(this.person, content, this.settings);
 
 			// The user may have closed the modal while the request was in flight

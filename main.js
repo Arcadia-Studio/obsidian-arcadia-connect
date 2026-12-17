@@ -192,10 +192,13 @@ var ArcadiaConnectSettingTab = class extends import_obsidian2.PluginSettingTab {
       this.plugin.settings.peopleFolder = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian2.Setting(containerEl).setName("Trigger character").setDesc("Character that triggers the @-mention autocomplete.").addText((text) => text.setPlaceholder("@").setValue(this.plugin.settings.triggerChar).onChange(async (value) => {
-      this.plugin.settings.triggerChar = value || "@";
-      await this.plugin.saveSettings();
-    }));
+    new import_obsidian2.Setting(containerEl).setName("Trigger character").setDesc("Character that triggers the @-mention autocomplete.").addText((text) => {
+      text.inputEl.maxLength = 1;
+      text.setPlaceholder("@").setValue(this.plugin.settings.triggerChar).onChange(async (value) => {
+        this.plugin.settings.triggerChar = value.trim().charAt(0) || "@";
+        await this.plugin.saveSettings();
+      });
+    });
     new import_obsidian2.Setting(containerEl).setName("Show hover card").setDesc("Show a mini profile card when hovering over @-mentions.").addToggle((toggle) => toggle.setValue(this.plugin.settings.showHoverCard).onChange(async (value) => {
       this.plugin.settings.showHoverCard = value;
       await this.plugin.saveSettings();
@@ -442,7 +445,8 @@ var PersonManager = class {
         fm["follow-up-status"] = "done";
       }
     });
-    const interactionLine = `- ${date} - **${type}**: ${summary}`;
+    const oneLineSummary = summary.replace(/\s*[\r\n]+\s*/g, " ").trim();
+    const interactionLine = `- ${date} - **${type}**: ${oneLineSummary}`;
     const logHeader = "## Interaction Log";
     await this.app.vault.process(person.file, (content) => {
       if (content.includes(logHeader + "\n")) {
@@ -811,8 +815,7 @@ var ProfileCard = class {
     }
     if (left < 0)
       left = 8;
-    card.style.top = `${top}px`;
-    card.style.left = `${left}px`;
+    card.setCssStyles({ top: `${top}px`, left: `${left}px` });
     card.addEventListener("mouseenter", () => {
       this.cancelHide();
     });
@@ -1287,10 +1290,13 @@ var PeopleView = class extends import_obsidian7.ItemView {
           return dateA.localeCompare(dateB);
         });
       case "deal-stage": {
-        const stageOrder = ["lead", "prospect", "proposal", "negotiation", "closed-won", "closed-lost", "nurture"];
+        const rank = (p) => {
+          const i = p.dealStage ? DEAL_STAGE_ORDER.indexOf(p.dealStage) : -1;
+          return i === -1 ? DEAL_STAGE_ORDER.length : i;
+        };
         return [...people].sort((a, b) => {
-          const ia = a.dealStage ? stageOrder.indexOf(a.dealStage) : stageOrder.length;
-          const ib = b.dealStage ? stageOrder.indexOf(b.dealStage) : stageOrder.length;
+          const ia = rank(a);
+          const ib = rank(b);
           return ia !== ib ? ia - ib : a.name.localeCompare(b.name);
         });
       }
@@ -1403,7 +1409,7 @@ var TimelineView = class extends import_obsidian8.ItemView {
     const people = this.personManager.getAllPeople();
     for (const person of people) {
       try {
-        const content = await this.app.vault.read(person.file);
+        const content = await this.app.vault.cachedRead(person.file);
         const logStart = content.indexOf("## Interaction Log");
         if (logStart === -1)
           continue;
@@ -1525,7 +1531,7 @@ var PipelineView = class extends import_obsidian9.ItemView {
     this.renderBoard();
   }
   renderBoard() {
-    var _a, _b;
+    var _a, _b, _c;
     if (!this.boardEl)
       return;
     this.boardEl.empty();
@@ -1541,7 +1547,7 @@ var PipelineView = class extends import_obsidian9.ItemView {
     }
     for (const person of people) {
       const stage = (_a = person.dealStage) != null ? _a : "lead";
-      const bucket = byStage.get(stage);
+      const bucket = (_b = byStage.get(stage)) != null ? _b : byStage.get("lead");
       if (bucket)
         bucket.push(person);
     }
@@ -1553,7 +1559,7 @@ var PipelineView = class extends import_obsidian9.ItemView {
       }
     );
     for (const stage of visibleStages) {
-      const contacts = (_b = byStage.get(stage)) != null ? _b : [];
+      const contacts = (_c = byStage.get(stage)) != null ? _c : [];
       const column = this.boardEl.createDiv({ cls: `arcadia-pipeline-column arcadia-stage-${stage}` });
       const colHeader = column.createDiv({ cls: "arcadia-pipeline-col-header" });
       colHeader.createSpan({ cls: "arcadia-pipeline-stage-name", text: DEAL_STAGE_LABELS[stage] });
@@ -1675,8 +1681,8 @@ var PipelineView = class extends import_obsidian9.ItemView {
 var import_autocomplete = require("@codemirror/autocomplete");
 var import_obsidian10 = require("obsidian");
 function buildWikilink(peopleFolder, name, trigger) {
-  const peoplePath = peopleFolder.replace(/\/+$/, "");
-  const target = peoplePath ? `${peoplePath}/${name}` : name;
+  const peoplePath = (0, import_obsidian10.normalizePath)(peopleFolder);
+  const target = peoplePath && peoplePath !== "/" ? `${peoplePath}/${name}` : name;
   return `[[${target}|${trigger}${name}]]`;
 }
 function createMentionExtension(personManager, settings) {
@@ -1986,7 +1992,7 @@ var AISuggestionModal = class extends import_obsidian12.Modal {
     contentEl.createEl("h3", { text: `AI suggestion: ${this.person.name}` });
     const loadingEl = contentEl.createDiv({ cls: "arcadia-ai-loading", text: "Analyzing interaction history..." });
     try {
-      const content = await this.app.vault.read(this.person.file);
+      const content = await this.app.vault.cachedRead(this.person.file);
       const suggestion = await getSuggestedFollowUp(this.person, content, this.settings);
       if (this.isClosed)
         return;
@@ -2121,6 +2127,19 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
     super(...arguments);
     this.settings = DEFAULT_SETTINGS;
     this.offlineNoticeShown = false;
+    /** People folder the indexes were last built for; used to skip needless rescans. */
+    this.indexedPeopleFolder = "";
+    /**
+     * Re-renders open people panels. Debounced because metadata change
+     * events fire for every save of every note in the vault.
+     */
+    this.refreshPeopleView = (0, import_obsidian14.debounce)(() => this.renderPeopleViews(), 250, true);
+    /**
+     * Rebuilds the people and mention indexes. Debounced so a bulk rename,
+     * a sync burst, or typing in the people folder setting triggers one
+     * rescan instead of one per event or keystroke.
+     */
+    this.scheduleRescan = (0, import_obsidian14.debounce)(() => this.rescanAll(), 500, true);
   }
   async onload() {
     await this.loadSettings();
@@ -2238,8 +2257,23 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.personManager.initialize();
       this.mentionScanner.buildIndex();
+      this.indexedPeopleFolder = this.settings.peopleFolder;
       this.followUpEngine.start();
       void this.refreshLicenseIfStale();
+      this.registerEvent(
+        this.app.vault.on("create", (file) => {
+          if (file instanceof import_obsidian14.TFile && this.personManager.isInPeopleFolder(file)) {
+            this.scheduleRescan();
+          }
+        })
+      );
+      this.registerEvent(
+        this.app.vault.on("rename", (file) => {
+          if (file instanceof import_obsidian14.TFile) {
+            this.scheduleRescan();
+          }
+        })
+      );
     });
     this.registerInterval(
       window.setInterval(() => {
@@ -2266,29 +2300,10 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
         }
       })
     );
-    this.registerEvent(
-      this.app.vault.on("create", (file) => {
-        if (file instanceof import_obsidian14.TFile && this.personManager.isInPeopleFolder(file)) {
-          window.setTimeout(() => {
-            this.personManager.updatePerson(file);
-            this.refreshPeopleView();
-          }, 500);
-        }
-      })
-    );
-    this.registerEvent(
-      this.app.vault.on("rename", (file) => {
-        if (file instanceof import_obsidian14.TFile) {
-          window.setTimeout(() => {
-            this.personManager.scanPeopleFolder();
-            this.mentionScanner.buildIndex();
-            this.refreshPeopleView();
-          }, 500);
-        }
-      })
-    );
   }
   onunload() {
+    this.refreshPeopleView.cancel();
+    this.scheduleRescan.cancel();
     this.followUpEngine.stop();
     this.profileCard.destroy();
   }
@@ -2297,11 +2312,17 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
   }
   async saveSettings() {
     await this.saveData(this.settings);
+    if (this.settings.peopleFolder !== this.indexedPeopleFolder) {
+      this.scheduleRescan();
+    }
+  }
+  rescanAll() {
     this.personManager.setPeopleFolder(this.settings.peopleFolder);
     this.mentionScanner.setPeopleFolder(this.settings.peopleFolder);
     this.personManager.scanPeopleFolder();
     this.mentionScanner.buildIndex();
-    this.refreshPeopleView();
+    this.indexedPeopleFolder = this.settings.peopleFolder;
+    this.renderPeopleViews();
   }
   /**
    * Returns true when premium features are available. Otherwise shows
@@ -2376,7 +2397,7 @@ var ArcadiaConnectPlugin = class extends import_obsidian14.Plugin {
       void this.app.workspace.revealLeaf(leaf);
     }
   }
-  refreshPeopleView() {
+  renderPeopleViews() {
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_PEOPLE);
     for (const leaf of leaves) {
       const view = leaf.view;
